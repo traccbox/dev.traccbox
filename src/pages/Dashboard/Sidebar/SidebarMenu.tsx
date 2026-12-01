@@ -109,6 +109,8 @@ const SidebarMenu: React.FC<SidebarMenuProps> = ({
                             <NavLink
                                 key={submenu.to}
                                 to={isSubmenuComingSoon ? "#" : submenu.to}
+                                // An index page must not stay highlighted on its sibling pages.
+                                end={submenus.some((other) => other.to.startsWith(`${submenu.to}/`))}
                                 onClick={isSubmenuComingSoon ? (e) => e.preventDefault() : onNavigate}
                                 className={({ isActive: navActive }) =>
                                     `${submenuBaseClasses} ${isSubmenuComingSoon
