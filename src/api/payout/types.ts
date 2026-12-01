@@ -23,6 +23,8 @@ export interface DailyWorker {
   role?: string;
   site_id?: string;
   site?: PayoutSite | string;
+  site_name?: string;
+  work_area_id?: string;
   daily_wage: number;
   standard_hours: number;
   payment_method?: PaymentMethod;
@@ -74,6 +76,7 @@ export interface DailyPayout {
   hourly_rate?: number;
   payable_hours?: number;
   hours_worked?: number;
+  standard_hours?: number;
   amount: number;
   status: PayoutStatus;
   reference: string;
@@ -93,6 +96,7 @@ export interface PageResult<T> {
   total: number;
   page: number;
   limit: number;
+  hasMore: boolean;
 }
 
 export interface ListOptions {
@@ -103,9 +107,12 @@ export interface ListOptions {
   from?: string;
   to?: string;
   site_id?: string;
+  worker_id?: string;
   status?: string;
   payment_method?: string;
 }
+
+export type HistoryOptions = Pick<ListOptions, "from" | "to" | "page" | "limit">;
 
 export interface PayoutSummary {
   pending?: { count?: number; amount?: number };
@@ -160,6 +167,7 @@ export interface PayoutSlip {
   hours_worked?: number;
   daily_wage?: number;
   hourly_rate?: number;
+  standard_hours?: number;
   workday_type?: string;
   amount?: number;
   payment_method?: PaymentMethod;

@@ -11,58 +11,62 @@ import {
   CreditCard,
   Plus,
   RefreshCw,
-  Eye,
-  Calculator,
 } from "lucide-react";
 import {
-  useApprovePayout,
-  useCalculatePayout,
   usePayouts,
   usePayoutSummary,
-  useWorkers,
 } from "@/api/payout/hooks";
 import type { DailyPayout } from "@/api/payout/types";
+import { clockEvent, duration, EMPTY, errorMessage, localDate, money, summaryTotal } from "@/api/payout/utils";
 import PayoutSlipModal from "./PayoutSlipModal";
 import MarkPaidModal from "./MarkPaidModal";
+import ApproveModal from "./ApproveModal";
 import RegisterWorkerModal from "./RegisterWorkerModal";
-import { toast } from "sonner";
+import WorkerDetailModal from "./WorkerDetailModal";
 import SitePicker from "./SitePicker";
+import StatusBadge from "./StatusBadge";
+import Pagination, { usePageNumber } from "./Pagination";
 
 export default function DailyPayoutBoard() {
   const [selectedSiteId, setSelectedSiteId] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [dateFilter, setDateFilter] = useState(
-    new Date().toISOString().split("T")[0]
-  );
+  const [dateFilter, setDateFilter] = useState(localDate());
+  const [methodFilter, setMethodFilter] = useState("");
 
   const [activeSlipPayout, setActiveSlipPayout] = useState<DailyPayout | null>(null);
   const [markPaidPayout, setMarkPaidPayout] = useState<DailyPayout | null>(null);
+  const [approvingPayout, setApprovingPayout] = useState<DailyPayout | null>(null);
+  const [detailWorkerId, setDetailWorkerId] = useState<string | null>(null);
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
 
+  const scope = {
+    date: dateFilter || undefined,
+    site_id: selectedSiteId || undefined,
+    payment_method: methodFilter || undefined,
+  };
+  const filters = {
+    ...scope,
+    status: statusFilter === "all" ? undefined : statusFilter,
+    search: searchQuery || undefined,
+  };
+  const [page, setPage] = usePageNumber(JSON.stringify(filters));
 
   const {
     data: payoutsData,
     isLoading,
     isError,
+    error,
     refetch,
-  } = usePayouts({
-    site_id: selectedSiteId || undefined,
-    status: statusFilter === "all" ? undefined : statusFilter,
-    search: searchQuery || undefined,
-    date: dateFilter || undefined,
-  });
+  } = usePayouts({ ...filters, page });
+  const summaryQuery = usePayoutSummary(scope);
+  const summary = summaryQuery.data;
 
   const payouts = payoutsData?.data || [];
-  const { data: summary } = usePayoutSummary({ date: dateFilter, site_id: selectedSiteId || undefined });
-  const approvePayoutMutation = useApprovePayout();
-  const calculatePayoutMutation = useCalculatePayout();
 
-  // Summary Metrics
-  const totalPayable = summary?.total?.amount ?? payouts.reduce((acc, p) => acc + (p.amount || 0), 0);
-  const pendingCount = summary?.pending?.count ?? 0;
-  const approvedCount = summary?.approved?.count ?? 0;
-  const paidCount = summary?.paid?.count ?? 0;
+  // Summary metrics come from the server only; a page of rows is not a total.
+  const totalPayable = summaryTotal(summary, "amount");
+  const totalCount = summaryTotal(summary, "count");
 
   return (
     <div className="space-y-6">
@@ -78,10 +82,10 @@ export default function DailyPayoutBoard() {
             </div>
           </div>
           <div className="text-2xl font-black text-slate-900 mt-2">
-            ₦{totalPayable.toLocaleString()}
+            {money(totalPayable)}
           </div>
           <div className="text-[10px] text-slate-500 mt-1 font-medium">
-            {payouts.length} workers on board
+            {summaryQuery.isError ? "Summary unavailable" : totalCount != null ? `${totalCount} payout records` : "For the selected filters"}
           </div>
         </div>
 
@@ -95,7 +99,7 @@ export default function DailyPayoutBoard() {
             </div>
           </div>
           <div className="text-2xl font-black text-amber-700 mt-2">
-            {pendingCount}
+            {summary?.pending?.count ?? EMPTY}
           </div>
           <div className="text-[10px] text-slate-500 mt-1 font-medium">
             Awaiting Admin Approval
@@ -112,7 +116,7 @@ export default function DailyPayoutBoard() {
             </div>
           </div>
           <div className="text-2xl font-black text-blue-700 mt-2">
-            {approvedCount}
+            {summary?.approved?.count ?? EMPTY}
           </div>
           <div className="text-[10px] text-slate-500 mt-1 font-medium">
             Ready for Disbursal
@@ -129,7 +133,7 @@ export default function DailyPayoutBoard() {
             </div>
           </div>
           <div className="text-2xl font-black text-emerald-700 mt-2">
-            {paidCount}
+            {summary?.paid?.count ?? EMPTY}
           </div>
           <div className="text-[10px] text-slate-500 mt-1 font-medium">
             Payment Confirmed
@@ -156,6 +160,17 @@ export default function DailyPayoutBoard() {
             {/* Site Filter */}
             <SitePicker value={selectedSiteId} onChange={setSelectedSiteId} className="px-3 py-2 bg-slate-50 border rounded-xl text-xs font-semibold text-slate-800" />
 
+            <select
+              aria-label="Payment method"
+              value={methodFilter}
+              onChange={(e) => setMethodFilter(e.target.value)}
+              className="px-3 py-2 bg-slate-50 border rounded-xl text-xs font-semibold text-slate-800"
+            >
+              <option value="">All Methods</option>
+              <option value="transfer">Bank Transfer</option>
+              <option value="cash">Cash</option>
+            </select>
+
             {/* Date Filter */}
             <input
               type="date"
@@ -167,7 +182,7 @@ export default function DailyPayoutBoard() {
 
           <div className="flex items-center gap-2">
             <button
-              onClick={() => refetch()}
+              onClick={() => { refetch(); summaryQuery.refetch(); }}
               className="p-2 border border-slate-200 rounded-xl hover:bg-slate-50 text-slate-600 transition-colors cursor-pointer"
               title="Refresh Data"
             >
@@ -208,7 +223,7 @@ export default function DailyPayoutBoard() {
             Loading payout transactions...
           </div>
         ) : isError ? (
-          <div className="p-12 text-center text-red-600">Unable to load payout records. Refresh or check your access.</div>
+          <div className="p-12 text-center text-red-600 text-xs">{errorMessage(error, "Unable to load payout records. Refresh or check your access.")}</div>
         ) : payouts.length === 0 ? (
           <div className="p-12 text-center text-slate-500 space-y-3">
             <Banknote className="w-10 h-10 text-slate-300 mx-auto" />
@@ -239,62 +254,57 @@ export default function DailyPayoutBoard() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {payouts.map((p) => {
-                  const workerName = p.worker_name || p.worker?.name || "Worker";
-                  const role = p.worker?.role || "Trade Worker";
-                  const siteName = p.site_name || "Site";
-                  const hours = p.hours_worked || 0;
-                  const hoursInt = Math.floor(hours);
-                  const minutesInt = Math.round((hours - hoursInt) * 60);
+                  const workerName = p.worker_name || p.worker?.name || p.worker_id;
+                  const standardHours = p.standard_hours ?? p.worker?.standard_hours;
 
                   return (
                     <tr key={p.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="py-3.5 px-4">
-                        <div className="font-bold text-slate-900">{workerName}</div>
+                        <button type="button" onClick={() => setDetailWorkerId(p.worker_id)} className="font-bold text-slate-900 text-left hover:text-blue-700 hover:underline cursor-pointer">
+                          {workerName}
+                        </button>
                         <div className="text-[10px] font-mono text-slate-500">
-                          {p.worker_id} · <span className="font-sans text-slate-600">{role}</span>
+                          {p.staff_id || p.worker_id}
+                          {p.worker?.role && <span className="font-sans text-slate-600"> · {p.worker.role}</span>}
                         </div>
                       </td>
 
                       <td className="py-3.5 px-4">
                         <div className="font-semibold text-slate-800 flex items-center gap-1">
                           <Building2 className="w-3.5 h-3.5 text-slate-400" />
-                          <span>{siteName}</span>
+                          <span>{p.site_name || EMPTY}</span>
                         </div>
                         <div className="text-[10px] text-slate-400">{p.date}</div>
                       </td>
 
                       <td className="py-3.5 px-4">
                         <div className="space-y-0.5">
-                          <div className="flex items-center gap-1.5 text-[11px]">
-                            <span className="font-semibold text-slate-700">In:</span>
-                            <span>{p.attendance?.clock_in_time || (p.attendance?.clock_in?.timestamp ? new Date(p.attendance.clock_in.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—")}</span>
-                            <span className="text-[9px] px-1.5 py-0.2 bg-emerald-50 text-emerald-700 rounded border border-emerald-200">
-                              {p.attendance?.clock_in_status || p.attendance?.clock_in?.status || "—"}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1.5 text-[11px]">
-                            <span className="font-semibold text-slate-700">Out:</span>
-                            <span>{p.attendance?.clock_out_time || (p.attendance?.clock_out?.timestamp ? new Date(p.attendance.clock_out.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—")}</span>
-                            <span className="text-[9px] px-1.5 py-0.2 bg-emerald-50 text-emerald-700 rounded border border-emerald-200">
-                              {p.attendance?.clock_out_status || p.attendance?.clock_out?.status || "—"}
-                            </span>
-                          </div>
+                          {(["in", "out"] as const).map((direction) => {
+                            const event = clockEvent(p.attendance, direction);
+                            return (
+                              <div key={direction} className="flex items-center gap-1.5 text-[11px]">
+                                <span className="font-semibold text-slate-700 capitalize">{direction}:</span>
+                                <span>{event.time}</span>
+                                {event.status && <StatusBadge status={event.status} />}
+                              </div>
+                            );
+                          })}
                         </div>
                       </td>
 
                       <td className="py-3.5 px-4">
                         <div className="font-bold text-slate-900 flex items-center gap-1">
                           <Clock className="w-3.5 h-3.5 text-blue-600" />
-                          {p.hours_worked == null ? "—" : `${hoursInt}h ${minutesInt}m`}
+                          {duration(p.hours_worked)}
                         </div>
                         <div className="text-[10px] text-slate-500">
-                          ₦{p.daily_wage?.toLocaleString()} / 8h
+                          {money(p.daily_wage)}{standardHours ? ` / ${standardHours}h` : " daily"}
                         </div>
                       </td>
 
                       <td className="py-3.5 px-4">
                         <div className="text-sm font-black text-slate-900">
-                          ₦{p.amount?.toLocaleString()}
+                          {money(p.amount)}
                         </div>
                         <div className="text-[10px] text-blue-600 font-medium">
                           {p.payable_hours == null ? "—" : `${p.payable_hours} payable hours`}
@@ -331,8 +341,7 @@ export default function DailyPayoutBoard() {
                         <div className="flex items-center justify-end gap-1.5">
                           {p.status === "pending" && (
                             <button
-                              onClick={() => approvePayoutMutation.mutate(p.id)}
-                              disabled={approvePayoutMutation.isPending}
+                              onClick={() => setApprovingPayout(p)}
                               className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-[11px] shadow-sm cursor-pointer"
                               title="Approve Payout"
                             >
@@ -367,7 +376,11 @@ export default function DailyPayoutBoard() {
             </table>
           </div>
         )}
+        <Pagination result={payoutsData} page={page} onChange={setPage} />
       </div>
+
+      <ApproveModal payout={approvingPayout} onClose={() => setApprovingPayout(null)} />
+      <WorkerDetailModal workerId={detailWorkerId} onClose={() => setDetailWorkerId(null)} />
 
       {/* Slip Modal */}
       <PayoutSlipModal

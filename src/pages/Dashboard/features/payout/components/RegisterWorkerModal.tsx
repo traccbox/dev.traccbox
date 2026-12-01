@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import {
   X,
   UserPlus,
@@ -11,7 +11,7 @@ import {
   Plus,
   Landmark,
 } from "lucide-react";
-import { useInfiniteSites, useRegisterWorker } from "@/api/payout/hooks";
+import { useRegisterWorker } from "@/api/payout/hooks";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { useStaffData } from "@/api/settingsApi/hooks/useStaffData";
 import { useNavigate } from "react-router-dom";
@@ -24,19 +24,12 @@ interface Props {
   onClose: () => void;
 }
 
-const COMMON_ROLES = [
-  "Mason",
-  "Labourer",
-  "Carpenter",
-  "Steel Fixer",
-  "Electrician",
-  "Plumber",
-  "Site Supervisor",
-  "Equipment Operator",
-  "Painter",
-];
-
+/** Mounted only while open, so every registration starts from an empty form. */
 export default function RegisterWorkerModal({ open, onClose }: Props) {
+  return open ? <RegisterWorkerForm onClose={onClose} /> : null;
+}
+
+function RegisterWorkerForm({ onClose }: Pick<Props, "onClose">) {
   const navigate = useNavigate();
   const { user, staff } = useAuth();
   const companyId = staff?.company_id || user?.id || "";
@@ -47,19 +40,12 @@ export default function RegisterWorkerModal({ open, onClose }: Props) {
     ? staffResponse
     : staffResponse?.data || staffResponse?.staffs || staffResponse?.all_staffs || [];
 
-  // Fetch sites (integrated work areas)
-  const sitesQuery = useInfiniteSites();
-  const sites = sitesQuery.data?.pages.flatMap(page => page.data) || [];
-
   const registerWorkerMutation = useRegisterWorker();
 
   const [selectedStaffId, setSelectedStaffId] = useState("");
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [role, setRole] = useState("Mason");
-  const [siteId, setSiteId] = useState(sites[0]?.id || "");
-  const [dailyWage, setDailyWage] = useState("7000");
-  const [standardHours, setStandardHours] = useState("8");
+  const [siteId, setSiteId] = useState("");
+  const [dailyWage, setDailyWage] = useState("");
+  const [standardHours, setStandardHours] = useState("");
 
   // Payment Details
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("transfer");
@@ -67,37 +53,20 @@ export default function RegisterWorkerModal({ open, onClose }: Props) {
   const [accountNumber, setAccountNumber] = useState("");
   const [accountName, setAccountName] = useState("");
 
-  // Sync site default when sites load
-  useEffect(() => {
-    if (sites.length > 0 && !siteId) {
-      setSiteId(sites[0].id);
-    }
-  }, [sites, siteId]);
+  const selectedStaff = staffList.find((s) => String(s.id) === String(selectedStaffId));
+  const name: string = selectedStaff?.full_name || selectedStaff?.name || "";
+  const phone: string = selectedStaff?.phone_number || selectedStaff?.phone || "";
+  const role: string = selectedStaff?.job_title || selectedStaff?.role || "";
 
-  // When staff selection changes, auto-populate name, phone, trade/role, and bank details if present
+  // Bank details always follow the chosen staff member, so one person's account
+  // can never be left behind on another's registration.
   const handleStaffSelect = (staffId: string) => {
     setSelectedStaffId(staffId);
-    if (!staffId) {
-      setName("");
-      setPhone("");
-      return;
-    }
     const selected = staffList.find((s) => String(s.id) === String(staffId));
-    if (selected) {
-      setName(selected.full_name || selected.name || "");
-      setPhone(selected.phone_number || selected.phone || "");
-      if (selected.job_title || selected.role) {
-        setRole(selected.job_title || selected.role);
-      }
-      if (selected.account_name || name) {
-        setAccountName(selected.account_name || selected.full_name || selected.name || "");
-      }
-      if (selected.bank_name) setBankName(selected.bank_name);
-      if (selected.account_number) setAccountNumber(selected.account_number);
-    }
+    setBankName(selected?.bank_name || "");
+    setAccountNumber(selected?.account_number || "");
+    setAccountName(selected?.account_name || selected?.full_name || selected?.name || "");
   };
-
-  if (!open) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -105,48 +74,38 @@ export default function RegisterWorkerModal({ open, onClose }: Props) {
       toast.error("Select an existing staff member to register for today.");
       return;
     }
-
-    const selectedSite = siteId || sites[0]?.id;
-    if (!selectedSite) {
+    if (!siteId) {
       toast.error("Please create or select a work area site first");
       return;
     }
-
-    if (paymentMethod === "transfer" && (!bankName.trim() || !accountNumber.trim())) {
-      toast.error("Bank Name and Account Number are required for Transfer payment method");
+    const wage = Number(dailyWage);
+    const hours = Number(standardHours);
+    if (!(wage > 0) || !(hours > 0)) {
+      toast.error("Daily wage and standard hours must be greater than zero.");
+      return;
+    }
+    if (paymentMethod === "transfer" && (!bankName.trim() || !accountNumber.trim() || !accountName.trim())) {
+      toast.error("Bank name, account number and account name are required for transfers.");
       return;
     }
 
     registerWorkerMutation.mutate(
       {
         staff_id: selectedStaffId,
-        name,
-        phone: phone || "+234 800 000 0000",
-        role,
-        site_id: selectedSite,
-        daily_wage: parseFloat(dailyWage) || 7000,
-        standard_hours: parseFloat(standardHours) || 8,
+        site_id: siteId,
+        daily_wage: wage,
+        standard_hours: hours,
         payment_method: paymentMethod,
-        bank_name: paymentMethod === "transfer" ? bankName : undefined,
-        account_number: paymentMethod === "transfer" ? accountNumber : undefined,
-        account_name: paymentMethod === "transfer" ? (accountName || name) : undefined,
+        bank_name: paymentMethod === "transfer" ? bankName.trim() : undefined,
+        account_number: paymentMethod === "transfer" ? accountNumber.trim() : undefined,
+        account_name: paymentMethod === "transfer" ? accountName.trim() : undefined,
       },
-      {
-        onSuccess: () => {
-          onClose();
-          setSelectedStaffId("");
-          setName("");
-          setPhone("");
-          setBankName("");
-          setAccountNumber("");
-          setAccountName("");
-        },
-      }
+      { onSuccess: onClose },
     );
   };
 
   return (
-    <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overflow-y-auto">
+    <div className="fixed inset-0 !m-0 z-[110] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overflow-y-auto">
       <div className="bg-white rounded-3xl w-full max-w-xl shadow-2xl overflow-hidden border border-slate-200 my-8 animate-in zoom-in-95 duration-200">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 bg-slate-900 text-white">
@@ -204,75 +163,38 @@ export default function RegisterWorkerModal({ open, onClose }: Props) {
             )}
           </div>
 
-          {/* Auto-populated Worker Name & Phone */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">
-                Worker Name
-              </label>
-              <input
-                type="text"
-                required
-                placeholder="e.g. Musa Ibrahim"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="w-full px-3.5 py-2.5 border rounded-xl bg-slate-50 focus:bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none text-xs font-semibold"
-              />
-            </div>
+          {/* Details held on the staff record; edit them in Team settings. */}
+          {selectedStaff && (
+            <dl className="grid grid-cols-3 gap-3 p-3.5 bg-slate-50 border rounded-2xl">
+              {[["Worker Name", name], ["Phone Number", phone], ["Trade / Role", role]].map(([label, value]) => (
+                <div key={label} className="min-w-0">
+                  <dt className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">{label}</dt>
+                  <dd className="mt-0.5 font-semibold text-slate-900 break-words">{value || "—"}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
 
-            <div>
-              <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">
-                Phone Number
+          {/* Work Area Selection */}
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="font-bold text-slate-700 uppercase tracking-wider">
+                Assigned Site / Work Area *
               </label>
-              <input
-                type="tel"
-                placeholder="e.g. +234 803 123 4567"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                className="w-full px-3.5 py-2.5 border rounded-xl bg-slate-50 focus:bg-white text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none text-xs font-semibold"
-              />
-            </div>
-          </div>
-
-          {/* Role & Work Area Selection */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block font-bold text-slate-700 uppercase tracking-wider mb-1">
-                Trade / Role
-              </label>
-              <select
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-                className="w-full px-3.5 py-2.5 border rounded-xl bg-slate-50 text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none text-xs font-semibold"
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  navigate("/dashboard/work-areas");
+                }}
+                className="text-blue-600 hover:underline font-bold flex items-center gap-0.5 text-[10px] cursor-pointer"
               >
-                {COMMON_ROLES.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
+                <Plus className="w-3 h-3" />
+                <span>Work Area</span>
+              </button>
             </div>
 
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="font-bold text-slate-700 uppercase tracking-wider">
-                  Assigned Site / Work Area *
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    navigate("/dashboard/work-areas");
-                  }}
-                  className="text-blue-600 hover:underline font-bold flex items-center gap-0.5 text-[10px] cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>Work Area</span>
-                </button>
-              </div>
-
-              <SitePicker value={siteId || sites[0]?.id || ""} onChange={setSiteId} includeAll={false} className="w-full px-3.5 py-2.5 border rounded-xl bg-slate-50 text-slate-900 text-xs font-semibold" optionSuffix={s => s.geofence_radius == null ? "Geofence radius varies by boundary" : `${s.geofence_radius}m radius`} />
-            </div>
+            <SitePicker value={siteId} onChange={setSiteId} includeAll={false} showBoundary className="w-full px-3.5 py-2.5 border rounded-xl bg-slate-50 text-slate-900 text-xs font-semibold" />
           </div>
 
           {/* Daily Wage & Standard Hours */}
@@ -285,7 +207,9 @@ export default function RegisterWorkerModal({ open, onClose }: Props) {
               <input
                 type="number"
                 required
-                placeholder="7000"
+                min="0"
+                step="any"
+                placeholder="Amount per day"
                 value={dailyWage}
                 onChange={(e) => setDailyWage(e.target.value)}
                 className="w-full px-3.5 py-2.5 border rounded-xl bg-slate-50 text-slate-900 font-bold focus:ring-2 focus:ring-blue-500 outline-none text-sm"
@@ -300,7 +224,9 @@ export default function RegisterWorkerModal({ open, onClose }: Props) {
               <input
                 type="number"
                 required
-                placeholder="8"
+                min="0"
+                step="any"
+                placeholder="Hours per day"
                 value={standardHours}
                 onChange={(e) => setStandardHours(e.target.value)}
                 className="w-full px-3.5 py-2.5 border rounded-xl bg-slate-50 text-slate-900 font-bold focus:ring-2 focus:ring-blue-500 outline-none text-sm"
@@ -374,7 +300,7 @@ export default function RegisterWorkerModal({ open, onClose }: Props) {
                     <input
                       type="text"
                       required={paymentMethod === "transfer"}
-                      placeholder="e.g. 0123456789"
+                      placeholder="Account number"
                       value={accountNumber}
                       onChange={(e) => setAccountNumber(e.target.value)}
                       className="w-full px-3 py-2 border rounded-xl bg-white text-slate-900 font-mono text-xs font-bold focus:ring-2 focus:ring-blue-500 outline-none"
@@ -383,11 +309,12 @@ export default function RegisterWorkerModal({ open, onClose }: Props) {
 
                   <div>
                     <label className="block text-[10px] font-bold text-slate-600 mb-1">
-                      Account Name (Optional)
+                      Account Name *
                     </label>
                     <input
                       type="text"
-                      placeholder={name || "e.g. Musa Ibrahim"}
+                      required
+                      placeholder="Name on the account"
                       value={accountName}
                       onChange={(e) => setAccountName(e.target.value)}
                       className="w-full px-3 py-2 border rounded-xl bg-white text-slate-900 text-xs font-semibold focus:ring-2 focus:ring-blue-500 outline-none"

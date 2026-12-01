@@ -2,50 +2,57 @@ import React, { useState } from "react";
 import {
   Building2,
   Calculator,
-  CheckCircle2,
   Clock,
   FileText,
   MapPin,
   RefreshCw,
-  Search,
 } from "lucide-react";
 import {
+  useAllPayouts,
   useAttendanceList,
   useCalculatePayout,
-  usePayouts,
 } from "@/api/payout/hooks";
-import type { DailyAttendance, DailyPayout } from "@/api/payout/types";
+import type { DailyAttendance, DailyPayout, DailyWorker } from "@/api/payout/types";
+import {
+  attendanceHours,
+  canCalculatePayout,
+  clockEvent,
+  duration,
+  EMPTY,
+  errorMessage,
+  localDate,
+} from "@/api/payout/utils";
 import PayoutSlipModal from "./PayoutSlipModal";
 import SitePicker from "./SitePicker";
-
-const eventTime = (time?: string, timestamp?: string) =>
-  time ||
-  (timestamp
-    ? new Date(timestamp).toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    : "—");
+import WorkerPicker from "./WorkerPicker";
+import WorkerDetailModal from "./WorkerDetailModal";
+import StatusBadge from "./StatusBadge";
+import Pagination, { usePageNumber } from "./Pagination";
 
 export default function DailyAttendanceBoard() {
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(localDate());
   const [siteId, setSiteId] = useState("");
-  const [search, setSearch] = useState("");
+  const [worker, setWorker] = useState<DailyWorker | null>(null);
   const [slip, setSlip] = useState<DailyPayout | null>(null);
-  const attendanceQuery = useAttendanceList({
-    date,
+  const [detailWorkerId, setDetailWorkerId] = useState<string | null>(null);
+
+  const filters = {
+    date: date || undefined,
     site_id: siteId || undefined,
-    search: search || undefined,
-  });
-  const payoutsQuery = usePayouts({ date, site_id: siteId || undefined });
+    worker_id: worker?.id,
+  };
+  const [page, setPage] = usePageNumber(JSON.stringify(filters));
+  const attendanceQuery = useAttendanceList({ ...filters, page });
+  // Every matching payout, so a row is never offered "Calculate" for pay that exists.
+  const payoutsQuery = useAllPayouts(filters);
   const calculate = useCalculatePayout();
   const rows = attendanceQuery.data?.data || [];
-  const payouts = payoutsQuery.data?.data || [];
+  const payouts = payoutsQuery.data || [];
   const getPayout = (attendance: DailyAttendance) =>
-    payouts.find(
-      (p) =>
-        p.attendance_id === attendance.id ||
-        p.worker_id === attendance.worker_id,
+    payouts.find((p) =>
+      p.attendance_id
+        ? p.attendance_id === attendance.id
+        : p.worker_id === attendance.worker_id && p.date === attendance.date,
     );
 
   return (
@@ -63,32 +70,28 @@ export default function DailyAttendanceBoard() {
           </p>
         </div>
         <button
+          type="button"
           onClick={() => {
             attendanceQuery.refetch();
             payoutsQuery.refetch();
           }}
           className="px-4 py-2 border rounded-xl text-xs font-bold flex items-center gap-2"
         >
-          <RefreshCw className="w-4 h-4" />
+          <RefreshCw className={`w-4 h-4 ${attendanceQuery.isFetching ? "animate-spin" : ""}`} />
           Refresh Attendance
         </button>
       </div>
       <div className="bg-white border rounded-2xl p-4 flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search worker by name, ID, role..."
-            className="w-full pl-9 p-2 border rounded-xl text-sm"
-          />
+        <div className="flex-1">
+          <WorkerPicker value={worker} onChange={setWorker} allLabel="All Workers" className="p-2 border rounded-xl bg-white text-left text-sm" />
         </div>
-        <SitePicker value={siteId} onChange={setSiteId} className="p-2 border rounded-xl bg-white text-left" />
+        <SitePicker value={siteId} onChange={setSiteId} className="p-2 border rounded-xl bg-white text-left text-sm" />
         <input
           type="date"
+          aria-label="Attendance date"
           value={date}
           onChange={(e) => setDate(e.target.value)}
-          className="p-2 border rounded-xl"
+          className="p-2 border rounded-xl text-sm"
         />
       </div>
       <div className="bg-white border rounded-2xl overflow-hidden">
@@ -98,7 +101,7 @@ export default function DailyAttendanceBoard() {
           </div>
         ) : attendanceQuery.isError ? (
           <div className="p-12 text-center text-red-600">
-            Could not load attendance. Check access and try again.
+            {errorMessage(attendanceQuery.error, "Could not load attendance. Check access and try again.")}
           </div>
         ) : rows.length === 0 ? (
           <div className="p-12 text-center text-slate-500">
@@ -115,7 +118,6 @@ export default function DailyAttendanceBoard() {
                     "Clock-In Event",
                     "Clock-Out Event",
                     "Hours Calculated",
-                    "Geofence Status",
                     "Actions",
                   ].map((x) => (
                     <th key={x} className="p-4">
@@ -127,25 +129,15 @@ export default function DailyAttendanceBoard() {
               <tbody className="divide-y">
                 {rows.map((a) => {
                   const payout = getPayout(a);
-                  const inStatus = a.clock_in?.status || a.clock_in_status;
-                  const outStatus = a.clock_out?.status || a.clock_out_status;
-                  const eligible =
-                    !!a.id &&
-                    !!a.clock_in &&
-                    !!a.clock_out &&
-                    inStatus !== "rejected" &&
-                    outStatus !== "rejected";
-                  const hrs = a.hours_worked;
-                  const mins =
-                    a.hours_worked_minutes ??
-                    (hrs == null ? undefined : Math.round(hrs * 60));
                   return (
                     <tr
                       key={a.id || `${a.worker_id}-${a.date}`}
                       className="hover:bg-slate-50"
                     >
                       <td className="p-4">
-                        <b>{a.worker_name || a.worker?.name || a.worker_id}</b>
+                        <button type="button" onClick={() => setDetailWorkerId(a.worker_id)} className="font-bold text-left hover:text-blue-700 hover:underline cursor-pointer">
+                          {a.worker_name || a.worker?.name || a.worker_id}
+                        </button>
                         <div className="text-slate-500">
                           {a.worker_id}
                           {a.worker?.role ? ` · ${a.worker.role}` : ""}
@@ -154,72 +146,49 @@ export default function DailyAttendanceBoard() {
                       <td className="p-4">
                         <div className="flex gap-1 items-center">
                           <Building2 className="w-3 h-3" />
-                          {a.site_name || a.site_id}
+                          {a.site_name || a.site_id || EMPTY}
                         </div>
                         <span className="text-slate-400">{a.date}</span>
                       </td>
+                      {(["in", "out"] as const).map((direction) => {
+                        const event = clockEvent(a, direction);
+                        return (
+                          <td key={direction} className="p-4 space-y-1">
+                            <b className="block">{event.time}</b>
+                            <StatusBadge status={event.status} />
+                            {event.distance != null && (
+                              <div className="text-slate-500">
+                                <MapPin className="inline w-3 h-3" /> {event.distance}m from edge
+                              </div>
+                            )}
+                          </td>
+                        );
+                      })}
                       <td className="p-4">
-                        <b>
-                          {eventTime(a.clock_in_time, a.clock_in?.timestamp)}
-                        </b>
-                        <div className="text-slate-500">
-                          <MapPin className="inline w-3 h-3" />{" "}
-                          {a.clock_in?.distance_m == null
-                            ? "GPS evidence unavailable"
-                            : `${a.clock_in.distance_m}m from edge`}{" "}
-                          · {inStatus || "pending"}
-                        </div>
-                      </td>
-                      <td className="p-4">
-                        <b>
-                          {eventTime(a.clock_out_time, a.clock_out?.timestamp)}
-                        </b>
-                        <div className="text-slate-500">
-                          <MapPin className="inline w-3 h-3" />{" "}
-                          {a.clock_out?.distance_m == null
-                            ? "GPS evidence unavailable"
-                            : `${a.clock_out.distance_m}m from edge`}{" "}
-                          · {outStatus || "pending"}
-                        </div>
-                      </td>
-                      <td className="p-4">
-                        {mins == null
-                          ? "—"
-                          : `${Math.floor(mins / 60)}h ${mins % 60}m`}
-                        <div className="text-slate-500">{a.status || "—"}</div>
-                      </td>
-                      <td className="p-4">
-                        <span
-                          className={
-                            inStatus === "verified" && outStatus === "verified"
-                              ? "text-emerald-700"
-                              : "text-amber-700"
-                          }
-                        >
-                          <CheckCircle2 className="inline w-3 h-3 mr-1" />
-                          {inStatus || "pending"} / {outStatus || "pending"}
-                        </span>
+                        {duration(attendanceHours(a))}
+                        {a.status && <div className="text-slate-500">{a.status.replace(/_/g, " ")}</div>}
                       </td>
                       <td className="p-4 text-right">
                         {payout ? (
                           <button
+                            type="button"
                             onClick={() => setSlip(payout)}
-                            className="px-2 py-1 border rounded-lg"
+                            className="px-2 py-1 border rounded-lg whitespace-nowrap"
                           >
                             <FileText className="inline w-3 h-3 mr-1" />
                             View Slip
                           </button>
                         ) : (
                           <button
-                            disabled={!eligible || calculate.isPending}
+                            type="button"
+                            disabled={!payoutsQuery.isSuccess || !canCalculatePayout(a) || calculate.isPending}
                             onClick={() =>
-                              a.id &&
                               calculate.mutate({
                                 workerId: a.worker_id,
-                                attendanceId: a.id,
+                                attendanceId: a.id!,
                               })
                             }
-                            className="px-2 py-1 bg-blue-600 text-white rounded-lg disabled:opacity-40"
+                            className="px-2 py-1 bg-blue-600 text-white rounded-lg disabled:opacity-40 whitespace-nowrap"
                           >
                             <Calculator className="inline w-3 h-3 mr-1" />
                             Calculate Pay
@@ -233,12 +202,19 @@ export default function DailyAttendanceBoard() {
             </table>
           </div>
         )}
+        <Pagination result={attendanceQuery.data} page={page} onChange={setPage} />
       </div>
+      {payoutsQuery.isError && (
+        <p className="text-xs text-red-600">
+          {errorMessage(payoutsQuery.error, "Could not load payouts, so pay cannot be calculated here.")}
+        </p>
+      )}
       <PayoutSlipModal
         open={!!slip}
         payout={slip}
         onClose={() => setSlip(null)}
       />
+      <WorkerDetailModal workerId={detailWorkerId} onClose={() => setDetailWorkerId(null)} />
     </div>
   );
 }

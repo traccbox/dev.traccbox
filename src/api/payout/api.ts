@@ -3,71 +3,82 @@ import type {
   DailyAttendance,
   DailyPayout,
   DailyWorker,
+  HistoryOptions,
   ListOptions,
   LocationInput,
   PageResult,
+  PaymentMethod,
   PayoutSite,
   PayoutSlip,
   PayoutSummary,
   RegisterWorkerInput,
 } from "./types";
 
-const unwrap = <T>(response: any): T =>
-  (response?.data?.data ?? response?.data?.result ?? response?.data) as T;
+export const DEFAULT_PAGE_SIZE = 25;
+const MAX_PAGE_SIZE = 100;
 
-const toPage = <T>(response: any, options: ListOptions = {}): PageResult<T> => {
+/** Returns the payload of an API response, including an explicit `data: null`. */
+const unwrap = <T>(response: any): T => {
+  const body = response?.data;
+  if (body && typeof body === "object") {
+    if ("data" in body) return body.data as T;
+    if ("result" in body) return body.result as T;
+  }
+  return body as T;
+};
+
+export const toPage = <T>(
+  response: any,
+  options: ListOptions = {},
+): PageResult<T> => {
   const body = response?.data ?? response?.results ?? response;
-  const data = Array.isArray(body)
+  const data: T[] = Array.isArray(body)
     ? body
     : (body?.items ?? body?.results ?? body?.data ?? []);
   const meta = response?.meta ?? body?.meta ?? {};
+  const total = meta.total ?? body?.total ?? response?.total;
+  const page = Number(
+    meta.page ?? body?.page ?? response?.page ?? options.page ?? 1,
+  );
+  const limit = Number(
+    meta.limit ??
+      body?.limit ??
+      response?.limit ??
+      options.limit ??
+      DEFAULT_PAGE_SIZE,
+  );
   return {
     data,
-    total: Number(meta.total ?? body?.total ?? response?.total ?? data.length),
-    page: Number(
-      meta.page ?? body?.page ?? response?.page ?? options.page ?? 1,
-    ),
-    limit: Number(
-      meta.limit ??
-        body?.limit ??
-        response?.limit ??
-        options.limit ??
-        data.length,
-    ),
+    total: Number(total ?? (page - 1) * limit + data.length),
+    page,
+    limit,
+    // Without a server total, a full page means there may be another one.
+    hasMore:
+      total != null ? page * limit < Number(total) : data.length >= limit,
   };
 };
 
-export function calculateHaversineDistance(
-  lat1: number,
-  lon1: number,
-  lat2: number,
-  lon2: number,
-): number {
-  const r = 6371000;
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) ** 2;
-  return Math.round(r * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+/** Walks every page of a list endpoint. */
+export async function fetchAll<T>(
+  fetchPage: (options: ListOptions) => Promise<PageResult<T>>,
+  options: ListOptions = {},
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (let page = 1; page <= 100; page += 1) {
+    const result = await fetchPage({ ...options, page, limit: MAX_PAGE_SIZE });
+    rows.push(...result.data);
+    if (!result.hasMore || result.data.length === 0) return rows;
+  }
+  throw new Error("Too many records. Narrow the filters and try again.");
 }
 
 export async function getSites(
   options: ListOptions = {},
 ): Promise<PageResult<PayoutSite>> {
-  const page = toPage<PayoutSite>(
+  return toPage<PayoutSite>(
     (await api.get("/sites", { params: options })).data,
     options,
   );
-  return { ...page, data: page.data.map(site => {
-    const boundary = site.locations?.length === 1 ? site.locations[0].boundary : undefined;
-    if (site.latitude == null && boundary?.kind === "circle" && boundary.center) {
-      return { ...site, latitude: boundary.center[0], longitude: boundary.center[1], geofence_radius: boundary.radius };
-    }
-    return site;
-  }) };
 }
 export async function getWorkers(
   options: ListOptions = {},
@@ -96,39 +107,47 @@ export async function getWorker(id: string): Promise<DailyWorker> {
 }
 export async function getWorkerAttendance(
   id: string,
-  from?: string,
-  to?: string,
+  options: HistoryOptions = {},
 ): Promise<PageResult<DailyAttendance>> {
   return toPage<DailyAttendance>(
     (
       await api.get(`/workers/${encodeURIComponent(id)}/attendance`, {
-        params: { from, to },
+        params: options,
       })
     ).data,
+    options,
   );
 }
 export async function getWorkerPayouts(
   id: string,
-  from?: string,
-  to?: string,
+  options: HistoryOptions = {},
 ): Promise<PageResult<DailyPayout>> {
   return toPage<DailyPayout>(
     (
       await api.get(`/workers/${encodeURIComponent(id)}/payouts`, {
-        params: { from, to },
+        params: options,
       })
     ).data,
+    options,
   );
 }
+/** Resolves to `null` when the worker has no attendance record for that day. */
 export async function getAttendance(
   id: string,
   date: string,
-): Promise<DailyAttendance> {
-  return unwrap<DailyAttendance>(
-    await api.get(
-      `/attendance/${encodeURIComponent(id)}/${encodeURIComponent(date)}`,
-    ),
-  );
+): Promise<DailyAttendance | null> {
+  try {
+    return (
+      unwrap<DailyAttendance | null>(
+        await api.get(
+          `/attendance/${encodeURIComponent(id)}/${encodeURIComponent(date)}`,
+        ),
+      ) || null
+    );
+  } catch (error: any) {
+    if (error?.response?.status === 404) return null;
+    throw error;
+  }
 }
 export async function getAttendanceList(
   options: ListOptions = {},
@@ -203,15 +222,15 @@ export async function approvePayout(
 }
 export async function markPayoutPaid(
   id: string,
-  paymentMethod: "cash" | "transfer",
-  paymentReference: string,
+  paymentMethod: PaymentMethod,
+  paymentReference?: string,
   note?: string,
 ): Promise<DailyPayout> {
   return unwrap<DailyPayout>(
     await api.post(`/payouts/${encodeURIComponent(id)}/paid`, {
       payment_method: paymentMethod,
-      payment_reference: paymentReference,
-      note,
+      payment_reference: paymentReference || undefined,
+      note: note || undefined,
     }),
   );
 }

@@ -1,140 +1,147 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import {
   Smartphone,
-  MapPin,
   Compass,
   Clock,
   CheckCircle2,
   AlertTriangle,
-  Banknote,
+  Calculator,
   FileText,
-  User,
-  Building2,
   Loader2,
-  ShieldCheck,
-  RefreshCw,
+  MapPin,
 } from "lucide-react";
 import {
-  calculateHaversineDistance,
+  useAllPayouts,
+  useCalculatePayout,
   useClockIn,
   useClockOut,
-  useCalculatePayout,
   useDailyAttendance,
-  useInfiniteSites,
-  useWorkers,
+  useWorkerDetails,
 } from "@/api/payout/hooks";
+import { describeSite, previewGeofence } from "@/api/payout/geo";
+import {
+  attendanceHours,
+  canCalculatePayout,
+  clockEvent,
+  duration,
+  EMPTY,
+  errorMessage,
+  localDate,
+  money,
+  workerSiteId,
+} from "@/api/payout/utils";
 import { toast } from "sonner";
 import PayoutSlipModal from "./PayoutSlipModal";
-import type { DailyAttendance, DailyPayout } from "@/api/payout/types";
-import SitePicker from "./SitePicker";
+import type { DailyPayout, DailyWorker, LocationInput } from "@/api/payout/types";
+import SitePicker, { useSiteOptions } from "./SitePicker";
+import WorkerPicker from "./WorkerPicker";
+import StatusBadge from "./StatusBadge";
+
+interface Position extends LocationInput {
+  capturedAt: Date;
+}
+
+/** Reads a fresh position from the device. Never substitutes another location. */
+const readDevicePosition = () =>
+  new Promise<Position>((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error("Geolocation is not supported by this browser."));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) =>
+        resolve({
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+          capturedAt: new Date(),
+        }),
+      (error) => reject(new Error(`GPS error: ${error.message}`)),
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+    );
+  });
 
 export default function WorkerClockInPortal() {
-  const { data: workersData } = useWorkers();
-  const sitesQuery = useInfiniteSites();
+  const [worker, setWorker] = useState<DailyWorker | null>(null);
+  // `null` means "use the worker's assigned site".
+  const [siteOverride, setSiteOverride] = useState<string | null>(null);
+  const [position, setPosition] = useState<Position | null>(null);
+  const [capturing, setCapturing] = useState<"preview" | "in" | "out" | null>(null);
+  const [slip, setSlip] = useState<DailyPayout | null>(null);
 
-  const workers = workersData?.data || [];
-  const sites = sitesQuery.data?.pages.flatMap(page => page.data) || [];
+  const workerId = worker?.id || "";
+  const details = useWorkerDetails(workerId);
+  const currentWorker = worker ? { ...worker, ...details.data } : null;
+  const siteId = siteOverride ?? workerSiteId(currentWorker ?? undefined);
+  const { selected: site } = useSiteOptions(siteId);
 
-  const [selectedWorkerId, setSelectedWorkerId] = useState(workers[0]?.id || "TB-0001");
-  const [selectedSiteId, setSelectedSiteId] = useState("");
-  useEffect(() => {
-    if (sites.length && !sites.some(site => site.id === selectedSiteId)) setSelectedSiteId(sites[0].id);
-  }, [sites, selectedSiteId]);
+  const today = localDate();
+  const attendance = useDailyAttendance(workerId, today);
+  const record = attendance.data;
+  const clockInEvent = clockEvent(record, "in");
+  const clockOutEvent = clockEvent(record, "out");
+  const hasClockedIn = clockInEvent.accepted || record?.status === "clocked_in" || record?.status === "completed";
+  const hasClockedOut = clockOutEvent.accepted || record?.status === "completed";
 
-  const todayStr = new Date().toISOString().split("T")[0];
-  const { data: attData, refetch: refetchAttendance } = useDailyAttendance(
-    selectedWorkerId,
-    todayStr
-  );
+  const payouts = useAllPayouts({ worker_id: workerId, date: today }, !!workerId);
+  const ownPayouts = workerId ? payouts.data?.filter((p) => p.worker_id === workerId) || [] : [];
+  const payout =
+    ownPayouts.find((p) => !!record?.id && p.attendance_id === record.id) ||
+    ownPayouts.find((p) => !p.attendance_id);
 
   const clockInMutation = useClockIn();
   const clockOutMutation = useClockOut();
-  const calculatePayoutMutation = useCalculatePayout();
+  const calculate = useCalculatePayout();
+  const busy = !!capturing || clockInMutation.isPending || clockOutMutation.isPending;
+  const ready = !!workerId && !!siteId && attendance.isSuccess;
 
-  // GPS state
-  const [userLat, setUserLat] = useState<number>(6.6018);
-  const [userLng, setUserLng] = useState<number>(3.3515);
-  const [capturingGps, setCapturingGps] = useState(false);
-  const [previewSlipPayout, setPreviewSlipPayout] = useState<DailyPayout | null>(null);
+  const preview = position ? previewGeofence(site, position.latitude, position.longitude) : null;
 
-  const currentWorker = workers.find((w) => w.id === selectedWorkerId) || workers[0];
-  const currentSite = sites.find((s) => s.id === selectedSiteId) || sites[0];
+  const capture = async (purpose: "preview" | "in" | "out") => {
+    setCapturing(purpose);
+    try {
+      const next = await readDevicePosition();
+      setPosition(next);
+      return next;
+    } catch (error) {
+      setPosition(null);
+      toast.error(errorMessage(error, "Could not read your location."));
+      return null;
+    } finally {
+      setCapturing(null);
+    }
+  };
 
-  const distanceToSiteCenter = currentSite
-    ? calculateHaversineDistance(userLat, userLng, currentSite.latitude, currentSite.longitude)
-    : 0;
-  const isInsideGeofence = distanceToSiteCenter <= (currentSite?.geofence_radius || 100);
+  const selectWorker = (next: DailyWorker | null) => {
+    setWorker(next);
+    setSiteOverride(null);
+    setSlip(null);
+  };
 
-  const handleCaptureGPS = () => {
-    if (!navigator.geolocation) {
-      toast.error("Geolocation is not supported by your browser");
+  const submit = async (direction: "in" | "out") => {
+    if (!workerId || !siteId) {
+      toast.error("Select a worker and a site first.");
       return;
     }
-    setCapturingGps(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setUserLat(pos.coords.latitude);
-        setUserLng(pos.coords.longitude);
-        setCapturingGps(false);
-        toast.success("Current GPS location acquired!");
-      },
-      (err) => {
-        setCapturingGps(false);
-        toast.error(`GPS Error: ${err.message}. Using active site coordinates for demo.`);
-        if (currentSite) {
-          setUserLat(currentSite.latitude);
-          setUserLng(currentSite.longitude);
+    const current = await capture(direction);
+    if (!current) return;
+    const { latitude, longitude, accuracy } = current;
+    const input = { workerId, siteId, location: { latitude, longitude, accuracy } };
+    if (direction === "in") {
+      clockInMutation.mutate(input);
+      return;
+    }
+    clockOutMutation.mutate(input, {
+      onSuccess: (data) => {
+        if (canCalculatePayout(data)) {
+          calculate.mutate({ workerId: input.workerId, attendanceId: data.id! }, { onSuccess: setSlip });
         }
       },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+    });
   };
 
-  const handleSimulateClockIn = () => {
-    if (!currentWorker || !currentSite) {
-      toast.error("Worker and site must be selected");
-      return;
-    }
-
-    clockInMutation.mutate(
-      {
-        workerId: currentWorker.id,
-        siteId: currentSite.id,
-        location: { latitude: userLat, longitude: userLng },
-      },
-      {
-        onSuccess: () => refetchAttendance(),
-      }
-    );
-  };
-
-  const handleSimulateClockOut = () => {
-    if (!currentWorker || !currentSite) {
-      toast.error("Worker and site must be selected");
-      return;
-    }
-
-    clockOutMutation.mutate(
-      {
-        workerId: currentWorker.id,
-        siteId: currentSite.id,
-        location: { latitude: userLat, longitude: userLng },
-      },
-      {
-        onSuccess: (data) => {
-          refetchAttendance();
-          if (data.id && data.clock_in && data.clock_out && data.clock_in.status !== "rejected" && data.clock_out.status !== "rejected") {
-            calculatePayoutMutation.mutate({ workerId: currentWorker.id, attendanceId: data.id }, { onSuccess: setPreviewSlipPayout });
-          } else {
-            toast.error("Payout requires completed attendance with verified geofence events.");
-          }
-        },
-      }
-    );
-  };
-
-  const hasClockedIn = attData?.clock_in_status === "verified" || attData?.status === "clocked_in";
-  const hasClockedOut = attData?.status === "completed" || !!attData?.hours_worked;
+  const actionButton = "w-full py-3 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition-all cursor-pointer disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed disabled:shadow-none";
+  const selectorStyle = "w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs font-bold text-white outline-none focus:border-blue-500";
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
@@ -146,287 +153,176 @@ export default function WorkerClockInPortal() {
             <h2 className="text-lg font-bold text-slate-900">Worker Clock-In & Attendance Portal</h2>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Simulate or execute daily worker attendance, geofence verification, and instant payout slip generation.
+            Clock events use this device's current GPS position. The server verifies it against the site boundary.
           </p>
         </div>
 
         <button
-          onClick={handleCaptureGPS}
-          disabled={capturingGps}
-          className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer self-start sm:self-auto"
+          type="button"
+          onClick={() => void capture("preview")}
+          disabled={busy}
+          className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer self-start sm:self-auto disabled:opacity-50"
         >
-          {capturingGps ? <Loader2 className="w-4 h-4 animate-spin" /> : <Compass className="w-4 h-4 text-blue-400" />}
-          <span>Acquire Device GPS</span>
+          {capturing === "preview" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Compass className="w-4 h-4 text-blue-400" />}
+          <span>Check My Location</span>
         </button>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Mobile Mockup Card */}
+        {/* Clock card */}
         <div className="lg:col-span-1">
           <div className="bg-slate-900 text-white rounded-[32px] p-6 shadow-2xl border-4 border-slate-800 space-y-5">
-            {/* Device Header */}
             <div className="flex items-center justify-between border-b border-slate-800 pb-4">
               <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-blue-600 text-white font-black flex items-center justify-center text-xs">
-                  TB
-                </div>
+                <div className="w-7 h-7 rounded-lg bg-blue-600 text-white font-black flex items-center justify-center text-xs">TB</div>
                 <span className="text-xs font-bold tracking-wide">TraccBOX Mobile</span>
               </div>
-              <span className="text-[10px] font-mono text-emerald-400 font-bold bg-emerald-950/80 px-2 py-0.5 rounded-full border border-emerald-800">
-                GPS LIVE
+              <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${position ? "text-emerald-400 bg-emerald-950/80 border-emerald-800" : "text-slate-400 bg-slate-800 border-slate-700"}`}>
+                {position ? "GPS CAPTURED" : "NO GPS YET"}
               </span>
             </div>
 
-            {/* Worker Selector */}
             <div className="space-y-1.5">
-              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                Select Active Worker
-              </label>
-              <select
-                value={selectedWorkerId}
-                onChange={(e) => setSelectedWorkerId(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs font-bold text-white outline-none focus:border-blue-500"
-              >
-                {workers.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name} ({w.role}) — {w.id}
-                  </option>
-                ))}
-              </select>
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Worker</span>
+              <WorkerPicker value={worker} onChange={selectWorker} className={selectorStyle} />
             </div>
 
-            {/* Site Selector */}
             <div className="space-y-1.5">
-              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                Assigned Construction Site
-              </label>
-              <SitePicker
-                includeAll={false}
-                value={selectedSiteId}
-                onChange={(siteId) => {
-                  setSelectedSiteId(siteId);
-                  const s = sites.find((st) => st.id === siteId);
-                  if (s) {
-                    if (s.latitude != null) setUserLat(s.latitude);
-                    if (s.longitude != null) setUserLng(s.longitude);
-                  }
-                }}
-                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs font-bold text-white outline-none focus:border-blue-500"
-                optionSuffix={s => s.geofence_radius == null ? "Geofence boundary" : `${s.geofence_radius}m radius`}
-              />
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Work Site</span>
+              <SitePicker includeAll={false} showBoundary value={siteId} onChange={setSiteOverride} className={selectorStyle} />
+              {site && <span className="text-[10px] text-slate-500 block">{describeSite(site)}</span>}
             </div>
 
-            {/* Geofence Status Badge */}
+            {/* Location preview */}
             <div
               className={`p-4 rounded-2xl border text-xs space-y-2 ${
-                isInsideGeofence
+                !preview
+                  ? "bg-slate-800/60 border-slate-700 text-slate-300"
+                  : preview.inside
                   ? "bg-emerald-950/40 border-emerald-700/60 text-emerald-200"
                   : "bg-rose-950/40 border-rose-700/60 text-rose-200"
               }`}
             >
               <div className="flex items-center gap-2 font-bold text-sm">
-                {isInsideGeofence ? (
-                  <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-                ) : (
-                  <AlertTriangle className="w-5 h-5 text-rose-400" />
-                )}
-                <span>{isInsideGeofence ? "Inside Geofence Boundary" : "Outside Site Boundary"}</span>
+                {!preview ? <MapPin className="w-5 h-5" /> : preview.inside ? <CheckCircle2 className="w-5 h-5 text-emerald-400" /> : <AlertTriangle className="w-5 h-5 text-rose-400" />}
+                <span>
+                  {!position
+                    ? "Location not captured"
+                    : !preview
+                    ? "Server will check the boundary"
+                    : preview.inside
+                    ? "Inside Geofence Boundary"
+                    : "Outside Site Boundary"}
+                </span>
               </div>
-              <div className="text-[11px] opacity-90 flex justify-between">
-                <span>Distance to center:</span>
-                <span className="font-mono font-bold">{distanceToSiteCenter} meters</span>
-              </div>
-              <div className="text-[10px] opacity-75 font-mono">
-                Device Lat/Lng: {userLat.toFixed(4)}, {userLng.toFixed(4)}
-              </div>
+              {preview?.distanceToCenter != null && (
+                <div className="text-[11px] opacity-90 flex justify-between">
+                  <span>Distance to center:</span>
+                  <span className="font-mono font-bold">{preview.distanceToCenter} meters</span>
+                </div>
+              )}
+              {position && (
+                <div className="text-[10px] opacity-75 font-mono">
+                  {position.latitude.toFixed(5)}, {position.longitude.toFixed(5)}
+                  {position.accuracy != null && ` · ±${Math.round(position.accuracy)} m`}
+                  {` · ${position.capturedAt.toLocaleTimeString()}`}
+                </div>
+              )}
             </div>
 
-            {/* Simulated GPS Adjusters */}
-            <div className="pt-2 border-t border-slate-800">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-2">
-                Simulate Location Testing
-              </span>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (currentSite) {
-                      setUserLat(currentSite.latitude);
-                      setUserLng(currentSite.longitude);
-                      toast.info("Moved device location inside site boundary.");
-                    }
-                  }}
-                  className="px-2.5 py-1.5 bg-emerald-900/80 hover:bg-emerald-800 text-emerald-200 border border-emerald-700 rounded-xl text-[10px] font-bold text-center cursor-pointer"
-                >
-                  Inside Site (0m)
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (currentSite) {
-                      setUserLat(currentSite.latitude + 0.005);
-                      setUserLng(currentSite.longitude + 0.005);
-                      toast.warning("Moved device location outside site boundary.");
-                    }
-                  }}
-                  className="px-2.5 py-1.5 bg-rose-900/80 hover:bg-rose-800 text-rose-200 border border-rose-700 rounded-xl text-[10px] font-bold text-center cursor-pointer"
-                >
-                  Outside Site (+500m)
-                </button>
-              </div>
-            </div>
-
-            {/* Action Buttons */}
-            <div className="space-y-3 pt-3">
-              <button
-                onClick={handleSimulateClockIn}
-                disabled={clockInMutation.isPending || hasClockedIn}
-                className={`w-full py-3 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition-all cursor-pointer ${
-                  hasClockedIn
-                    ? "bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700"
-                    : "bg-blue-600 hover:bg-blue-500 text-white shadow-blue-900/40"
-                }`}
-              >
-                {clockInMutation.isPending ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Clock className="w-4 h-4" />
-                )}
-                <span>{hasClockedIn ? "Clock-In Verified (Active)" : "Clock In Now"}</span>
+            <div className="space-y-3 pt-3 border-t border-slate-800">
+              <button type="button" onClick={() => void submit("in")} disabled={!ready || busy || hasClockedIn} className={`${actionButton} bg-blue-600 hover:bg-blue-500 text-white`}>
+                {capturing === "in" || clockInMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Clock className="w-4 h-4" />}
+                <span>{hasClockedIn ? "Clocked In" : "Clock In Now"}</span>
               </button>
 
-              <button
-                onClick={handleSimulateClockOut}
-                disabled={clockOutMutation.isPending || !hasClockedIn || hasClockedOut}
-                className={`w-full py-3 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition-all cursor-pointer ${
-                  hasClockedOut || !hasClockedIn
-                    ? "bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700"
-                    : "bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-900/40"
-                }`}
-              >
-                {clockOutMutation.isPending ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="w-4 h-4" />
-                )}
+              <button type="button" onClick={() => void submit("out")} disabled={!ready || busy || !hasClockedIn || hasClockedOut} className={`${actionButton} bg-emerald-600 hover:bg-emerald-500 text-white`}>
+                {capturing === "out" || clockOutMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
                 <span>{hasClockedOut ? "Clock-Out Completed" : "Clock Out & Calculate Pay"}</span>
               </button>
             </div>
           </div>
         </div>
 
-        {/* Worker Summary & Today's Earnings */}
+        {/* Today's attendance and earnings */}
         <div className="lg:col-span-2 space-y-6">
           <div className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-sm space-y-5">
-            <div className="flex items-center justify-between border-b pb-4 border-slate-100">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  Today's Worker Attendance Overview
-                </h3>
-                <p className="text-xs text-slate-500 font-medium">
-                  {currentWorker?.name} (ID: {currentWorker?.id}) · {currentWorker?.role}
-                </p>
-              </div>
-
-              <span className="px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200">
-                Daily Wage: ₦{(currentWorker?.daily_wage || 7000).toLocaleString()}
-              </span>
-            </div>
-
-            {/* Attendance Status Steps */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                    1. Clock-In Status
-                  </span>
-                  {hasClockedIn ? (
-                    <span className="px-2 py-0.5 text-[10px] font-bold bg-emerald-100 text-emerald-800 rounded-full border border-emerald-300">
-                      VERIFIED
-                    </span>
-                  ) : (
-                    <span className="px-2 py-0.5 text-[10px] font-bold bg-slate-200 text-slate-600 rounded-full">
-                      PENDING
-                    </span>
-                  )}
-                </div>
-                <div className="text-lg font-bold text-slate-900">
-                  {attData?.clock_in_time || "Not Clocked In"}
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  Server timestamp recorded with GPS boundary check
-                </div>
-              </div>
-
-              <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                    2. Clock-Out Status
-                  </span>
-                  {hasClockedOut ? (
-                    <span className="px-2 py-0.5 text-[10px] font-bold bg-emerald-100 text-emerald-800 rounded-full border border-emerald-300">
-                      COMPLETED
-                    </span>
-                  ) : (
-                    <span className="px-2 py-0.5 text-[10px] font-bold bg-slate-200 text-slate-600 rounded-full">
-                      PENDING
-                    </span>
-                  )}
-                </div>
-                <div className="text-lg font-bold text-slate-900">
-                  {attData?.clock_out_time || "Not Clocked Out"}
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  Calculates working duration & hourly proration
-                </div>
-              </div>
-            </div>
-
-            {/* Calculated Pay Preview Box */}
-            <div className="p-5 bg-gradient-to-br from-slate-900 to-slate-800 text-white rounded-2xl shadow-lg space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                  Today's System Calculated Earnings
-                </span>
-                <span className="px-2.5 py-1 bg-blue-500/20 text-blue-300 border border-blue-400/30 text-[10px] font-mono font-bold rounded-lg">
-                  PRORATION ACTIVE
-                </span>
-              </div>
-
-              <div className="flex items-baseline justify-between">
-                <div>
-                  <div className="text-3xl font-black text-white">
-                    ₦
-                    {hasClockedOut
-                      ? previewSlipPayout?.amount.toLocaleString() || "—"
-                      : "0"}
+            {!currentWorker ? (
+              <div className="p-12 text-center text-sm text-slate-500">Select a worker to see today's attendance.</div>
+            ) : (
+              <>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4 border-slate-100">
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">Today's Worker Attendance Overview</h3>
+                    <p className="text-xs text-slate-500 font-medium">
+                      {[currentWorker.name || currentWorker.id, currentWorker.role, today].filter(Boolean).join(" · ")}
+                    </p>
                   </div>
-                  <span className="text-xs text-slate-400 font-medium">
-                    Calculated for {attData?.hours_worked == null ? "—" : `${attData.hours_worked} approved hours`} worked today
+                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200 self-start">
+                    Daily Wage: {money(currentWorker.daily_wage)}
                   </span>
                 </div>
 
-                {previewSlipPayout && (
-                  <button
-                    onClick={() => setPreviewSlipPayout(previewSlipPayout)}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-md cursor-pointer"
-                  >
-                    <FileText className="w-4 h-4" />
-                    <span>View Digital Slip</span>
-                  </button>
+                {attendance.isLoading ? (
+                  <div className="flex items-center justify-center gap-2 p-8 text-xs text-slate-500"><Loader2 className="w-4 h-4 animate-spin" />Loading today's attendance…</div>
+                ) : attendance.isError ? (
+                  <div className="p-8 text-center text-xs space-y-2">
+                    <p className="text-red-600">{errorMessage(attendance.error, "Could not load today's attendance.")}</p>
+                    <button type="button" onClick={() => void attendance.refetch()} className="underline">Retry</button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {([["1. Clock-In", clockInEvent, "Not Clocked In"], ["2. Clock-Out", clockOutEvent, "Not Clocked Out"]] as const).map(([label, event, none]) => (
+                      <div key={label} className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">{label}</span>
+                          <StatusBadge status={event.status || (event.recorded ? undefined : "pending")} />
+                        </div>
+                        <div className="text-lg font-bold text-slate-900">{event.recorded ? event.time : none}</div>
+                        {event.distance != null && <div className="text-[11px] text-slate-500">{event.distance} m from edge</div>}
+                      </div>
+                    ))}
+                  </div>
                 )}
-              </div>
-            </div>
+
+                <div className="p-5 bg-gradient-to-br from-slate-900 to-slate-800 text-white rounded-2xl shadow-lg space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Today's Calculated Earnings</span>
+                    {payout && <StatusBadge status={payout.status} />}
+                  </div>
+                  <div className="flex items-end justify-between gap-3 flex-wrap">
+                    <div>
+                      <div className="text-3xl font-black text-white">{payout ? money(payout.amount) : EMPTY}</div>
+                      <span className="text-xs text-slate-400 font-medium">
+                        {payouts.isError
+                          ? "Could not load today's payout."
+                          : attendanceHours(record) != null
+                          ? `${duration(attendanceHours(record))} worked today`
+                          : "No completed attendance yet"}
+                      </span>
+                    </div>
+                    {payout ? (
+                      <button type="button" onClick={() => setSlip(payout)} className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-md cursor-pointer">
+                        <FileText className="w-4 h-4" />
+                        <span>View Digital Slip</span>
+                      </button>
+                    ) : (
+                      payouts.isSuccess && canCalculatePayout(record) && (
+                        <button type="button" disabled={calculate.isPending} onClick={() => calculate.mutate({ workerId, attendanceId: record!.id! }, { onSuccess: setSlip })} className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer disabled:opacity-50">
+                          <Calculator className="w-4 h-4" />
+                          <span>Calculate Pay</span>
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
       </div>
 
-      <PayoutSlipModal
-        open={!!previewSlipPayout}
-        payout={previewSlipPayout}
-        onClose={() => setPreviewSlipPayout(null)}
-      />
+      <PayoutSlipModal open={!!slip} payout={slip} onClose={() => setSlip(null)} />
     </div>
   );
 }

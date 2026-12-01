@@ -13,9 +13,9 @@ export default function CreateSiteModal({ open, onClose }: Props) {
   const [name, setName] = useState("");
   const [project, setProject] = useState("");
   const [address, setAddress] = useState("");
-  const [latitude, setLatitude] = useState("6.6018");
-  const [longitude, setLongitude] = useState("3.3515");
-  const [geofenceRadius, setGeofenceRadius] = useState("100");
+  const [latitude, setLatitude] = useState("");
+  const [longitude, setLongitude] = useState("");
+  const [geofenceRadius, setGeofenceRadius] = useState("");
   const [gettingGps, setGettingGps] = useState(false);
 
   if (!open) return null;
@@ -49,10 +49,14 @@ export default function CreateSiteModal({ open, onClose }: Props) {
     }
     const lat = parseFloat(latitude);
     const lng = parseFloat(longitude);
-    const rad = parseInt(geofenceRadius, 10);
+    const rad = Number(geofenceRadius);
 
-    if (isNaN(lat) || isNaN(lng)) {
+    if (!(Math.abs(lat) <= 90) || !(Math.abs(lng) <= 180)) {
       toast.error("Valid latitude and longitude required");
+      return;
+    }
+    if (!(rad > 0)) {
+      toast.error("Geofence radius must be greater than zero");
       return;
     }
 
@@ -63,7 +67,7 @@ export default function CreateSiteModal({ open, onClose }: Props) {
         address,
         latitude: lat,
         longitude: lng,
-        geofence_radius: rad || 100,
+        geofence_radius: rad,
       },
       {
         onSuccess: () => {
@@ -71,13 +75,16 @@ export default function CreateSiteModal({ open, onClose }: Props) {
           setName("");
           setProject("");
           setAddress("");
+          setLatitude("");
+          setLongitude("");
+          setGeofenceRadius("");
         },
       }
     );
   };
 
   return (
-    <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+    <div className="fixed inset-0 !m-0 z-[110] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
       <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-200">
         <div className="flex items-center justify-between px-6 py-4 bg-slate-900 text-white">
           <div className="flex items-center gap-2">
@@ -158,7 +165,7 @@ export default function CreateSiteModal({ open, onClose }: Props) {
                   type="number"
                   step="any"
                   required
-                  placeholder="6.6018"
+                  placeholder="Latitude"
                   value={latitude}
                   onChange={(e) => setLatitude(e.target.value)}
                   className="w-full px-3 py-2 border rounded-xl bg-slate-50 text-slate-900 font-mono text-xs focus:ring-2 focus:ring-blue-500 outline-none"
@@ -171,7 +178,7 @@ export default function CreateSiteModal({ open, onClose }: Props) {
                   type="number"
                   step="any"
                   required
-                  placeholder="3.3515"
+                  placeholder="Longitude"
                   value={longitude}
                   onChange={(e) => setLongitude(e.target.value)}
                   className="w-full px-3 py-2 border rounded-xl bg-slate-50 text-slate-900 font-mono text-xs focus:ring-2 focus:ring-blue-500 outline-none"
@@ -201,6 +208,10 @@ export default function CreateSiteModal({ open, onClose }: Props) {
               ))}
               <input
                 type="number"
+                required
+                min="1"
+                placeholder="Metres"
+                aria-label="Geofence radius in metres"
                 value={geofenceRadius}
                 onChange={(e) => setGeofenceRadius(e.target.value)}
                 className="w-24 px-3 py-1.5 border rounded-lg text-xs font-bold text-center bg-slate-50 outline-none focus:ring-2 focus:ring-blue-500"

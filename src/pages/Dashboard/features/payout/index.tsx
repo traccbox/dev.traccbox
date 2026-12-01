@@ -1,18 +1,19 @@
 import React from "react";
 import { useLocation } from "react-router-dom";
-import PayoutDashboard, { PayoutTab } from "./PayoutDashboard";
+import PayoutDashboard, { PAYOUT_TABS } from "./PayoutDashboard";
 
+/** The URL decides which tab shows, so sidebar links and tabs stay in step. */
 const PayoutFeature: React.FC = () => {
-  const location = useLocation();
+  const path = useLocation().pathname.replace(/\/+$/, "");
+  // Older links that are still accepted.
+  const aliases: Record<string, string> = {
+    "/dashboard/payout/payslip": "/dashboard/payout/payslips",
+    "/dashboard/payout/clockin": "/dashboard/payout/clock-in-portal",
+  };
+  const current = aliases[path] || path;
+  const tab = PAYOUT_TABS.find((t) => t.path === current)?.id || "board";
 
-  let tab: PayoutTab = "board";
-  if (location.pathname.includes("/payslip")) tab = "payslip";
-  else if (location.pathname.endsWith("/sites")) tab = "sites";
-  else if (location.pathname.endsWith("/workers")) tab = "workers";
-  else if (location.pathname.endsWith("/attendance")) tab = "attendance";
-  else if (location.pathname.endsWith("/clock-in-portal") || location.pathname.endsWith("/clockin")) tab = "clockin";
-
-  return <PayoutDashboard initialTab={tab} />;
+  return <PayoutDashboard activeTab={tab} />;
 };
 
 export default PayoutFeature;

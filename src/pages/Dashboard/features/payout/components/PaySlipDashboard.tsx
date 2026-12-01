@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+import React, { useState } from "react";
 import {
   FileText,
   Download,
@@ -17,86 +17,101 @@ import {
   RefreshCw,
   Eye,
 } from "lucide-react";
-import { usePayouts, useMarkPayoutPaid, usePayoutSummary, useExportPayouts } from "@/api/payout/hooks";
+import { usePayouts, usePayoutSummary, useExportPayouts } from "@/api/payout/hooks";
+import { fetchAll, getPayouts } from "@/api/payout/api";
+import { duration, EMPTY, errorMessage, localDate, money, summaryTotal } from "@/api/payout/utils";
 import type { DailyPayout } from "@/api/payout/types";
 import PayoutSlipModal from "./PayoutSlipModal";
 import MarkPaidModal from "./MarkPaidModal";
 import { toast } from "sonner";
-import html2canvas from "html2canvas";
-import jsPDF from "jspdf";
+import { downloadPayoutReport } from "./payoutReport";
 import SitePicker from "./SitePicker";
+import Pagination, { usePageNumber } from "./Pagination";
 
 export default function PaySlipDashboard() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedSiteId, setSelectedSiteId] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
 
+  const [methodFilter, setMethodFilter] = useState("");
+
   // Date Filtering Presets & Custom Range
   const [quickDatePreset, setQuickDatePreset] = useState<string>("all");
-  const [customDate, setCustomDate] = useState<string>("");
   const [fromDate, setFromDate] = useState<string>("");
   const [toDate, setToDate] = useState<string>("");
 
   const [activeSlipPayout, setActiveSlipPayout] = useState<DailyPayout | null>(null);
   const [markPaidPayout, setMarkPaidPayout] = useState<DailyPayout | null>(null);
-  const tableRef = useRef<HTMLDivElement>(null);
+  const [generatingPdf, setGeneratingPdf] = useState(false);
 
-
-  const dateRange = (() => {
-    if (customDate) return { from: customDate, to: customDate };
+  const dateRange: { from?: string; to?: string } = (() => {
     if (fromDate || toDate) return { from: fromDate || undefined, to: toDate || undefined };
     if (quickDatePreset === "all") return {};
     const since = new Date();
     since.setMonth(since.getMonth() - Number(quickDatePreset));
-    return { from: since.toISOString().slice(0, 10), to: new Date().toISOString().slice(0, 10) };
+    return { from: localDate(since), to: localDate() };
   })();
 
-  const { data: payoutsData, isLoading, isError, refetch } = usePayouts({
-    search: searchQuery || undefined,
+  const scope = {
     site_id: selectedSiteId || undefined,
     status: statusFilter === "all" ? undefined : statusFilter,
+    payment_method: methodFilter || undefined,
     ...dateRange,
-  });
-  const { data: summary, isError: summaryError } = usePayoutSummary({ site_id: selectedSiteId || undefined, status: statusFilter === "all" ? undefined : statusFilter, ...dateRange });
+  };
+  const filters = { ...scope, search: searchQuery || undefined };
+  const [page, setPage] = usePageNumber(JSON.stringify(filters));
+
+  const { data: payoutsData, isLoading, isError, error, refetch } = usePayouts({ ...filters, page });
+  const summaryQuery = usePayoutSummary(scope);
+  const summary = summaryQuery.data;
   const exportMutation = useExportPayouts();
 
-  const rawPayouts = payoutsData?.data || [];
+  const payouts = payoutsData?.data || [];
 
-  const payouts = rawPayouts;
+  // Metrics come from the server summary only.
+  const totalRecords = summaryTotal(summary, "count");
+  const totalAmountPaid = summary?.paid?.amount;
+  const totalReleased =
+    summary?.approved?.amount != null && totalAmountPaid != null
+      ? summary.approved.amount + totalAmountPaid
+      : undefined;
 
-  // Calculate Metrics
-  const totalRecords = summary?.total?.count ?? payoutsData?.total ?? payouts.length;
-  const totalAmountPaid = summary?.paid?.amount ?? 0;
-  const totalAmountApproved = (summary?.approved?.amount ?? 0) + totalAmountPaid;
-  const pendingDisbursalCount = summary?.approved?.count ?? 0;
-  const paidCount = summary?.paid?.count ?? 0;
-
-  // Export Batch Release CSV / Excel
+  // Export Batch Release CSV
   const handleExportCSV = async () => {
     try {
-      const blob = await exportMutation.mutateAsync({ ...dateRange, status: statusFilter === "all" ? undefined : statusFilter, site_id: selectedSiteId || undefined });
-      const url = URL.createObjectURL(blob); const link = document.createElement("a");
-      link.href = url; link.download = `TraccBOX_Payouts_${new Date().toISOString().slice(0,10)}.csv`; link.click(); URL.revokeObjectURL(url);
-      toast.success("Payout CSV exported.");
-    } catch { toast.error("Payout CSV export failed."); }
+      const { status, site_id, from, to } = scope;
+      const blob = await exportMutation.mutateAsync({ status, site_id, from, to });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `TraccBOX_Payouts_${localDate()}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+      toast.success(
+        methodFilter || searchQuery
+          ? "CSV exported. The export does not apply the search or payment method filters."
+          : "Payout CSV exported.",
+      );
+    } catch (err) {
+      toast.error(errorMessage(err, "Payout CSV export failed."));
+    }
   };
 
-  // Export Batch PDF Summary
+  // Export Batch PDF Summary of every record matching the filters
   const handleExportPDF = async () => {
-    if (!tableRef.current) return;
+    setGeneratingPdf(true);
     try {
-      toast.info("Generating Batch Payslip Summary PDF...");
-      const canvas = await html2canvas(tableRef.current, { scale: 2 });
-      const imgData = canvas.toDataURL("image/png");
-      const pdf = new jsPDF("l", "mm", "a4");
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
-      pdf.addImage(imgData, "PNG", 0, 0, pdfWidth, pdfHeight);
-      pdf.save(`Batch_Payslips_Report_${new Date().toISOString().split("T")[0]}.pdf`);
-      toast.success("PDF downloaded successfully!");
+      const rows = await fetchAll(getPayouts, filters);
+      if (!rows.length) {
+        toast.info("There are no payslips to export.");
+        return;
+      }
+      downloadPayoutReport(rows, dateRange);
+      toast.success(`PDF downloaded with ${rows.length} records.`);
     } catch (err) {
-      console.error(err);
-      toast.error("Failed to generate PDF download.");
+      toast.error(errorMessage(err, "Failed to generate PDF download."));
+    } finally {
+      setGeneratingPdf(false);
     }
   };
 
@@ -114,10 +129,10 @@ export default function PaySlipDashboard() {
             </div>
           </div>
           <div className="text-2xl font-black text-slate-900 mt-2">
-            ₦{totalAmountApproved.toLocaleString()}
+            {money(totalReleased)}
           </div>
           <div className="text-[10px] text-slate-500 mt-1 font-medium">
-            Approved & Paid across {totalRecords} records
+            Approved & paid amounts
           </div>
         </div>
 
@@ -131,10 +146,10 @@ export default function PaySlipDashboard() {
             </div>
           </div>
           <div className="text-2xl font-black text-emerald-700 mt-2">
-            ₦{totalAmountPaid.toLocaleString()}
+            {money(totalAmountPaid)}
           </div>
           <div className="text-[10px] text-slate-500 mt-1 font-medium">
-            Confirmed payments ({paidCount} staff)
+            Confirmed payments ({summary?.paid?.count ?? EMPTY} payslips)
           </div>
         </div>
 
@@ -148,7 +163,7 @@ export default function PaySlipDashboard() {
             </div>
           </div>
           <div className="text-2xl font-black text-amber-700 mt-2">
-            {pendingDisbursalCount}
+            {summary?.approved?.count ?? EMPTY}
           </div>
           <div className="text-[10px] text-slate-500 mt-1 font-medium">
             Approved Payslips Awaiting Manual Pay
@@ -165,7 +180,7 @@ export default function PaySlipDashboard() {
             </div>
           </div>
           <div className="text-2xl font-black text-purple-700 mt-2">
-            {totalRecords}
+            {totalRecords ?? EMPTY}
           </div>
           <div className="text-[10px] text-slate-500 mt-1 font-medium">
             Recorded in selected timeframe
@@ -190,12 +205,36 @@ export default function PaySlipDashboard() {
             </div>
 
             <SitePicker value={selectedSiteId} onChange={setSelectedSiteId} allLabel="All Work Areas" className="px-3.5 py-2 bg-slate-50 border rounded-xl text-xs font-semibold text-slate-800" />
+
+            <select
+              aria-label="Payout status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-3 py-2 bg-slate-50 border rounded-xl text-xs font-semibold text-slate-800"
+            >
+              <option value="all">All Statuses</option>
+              <option value="pending">Pending</option>
+              <option value="approved">Approved</option>
+              <option value="paid">Paid</option>
+            </select>
+
+            <select
+              aria-label="Payment method"
+              value={methodFilter}
+              onChange={(e) => setMethodFilter(e.target.value)}
+              className="px-3 py-2 bg-slate-50 border rounded-xl text-xs font-semibold text-slate-800"
+            >
+              <option value="">All Methods</option>
+              <option value="transfer">Bank Transfer</option>
+              <option value="cash">Cash</option>
+            </select>
           </div>
 
           {/* Export Action Buttons */}
           <div className="flex items-center gap-2">
             <button
               onClick={handleExportCSV}
+              disabled={exportMutation.isPending}
               className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer border border-slate-200"
             >
               <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
@@ -204,10 +243,11 @@ export default function PaySlipDashboard() {
 
             <button
               onClick={handleExportPDF}
+              disabled={generatingPdf}
               className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
             >
               <Download className="w-4 h-4" />
-              <span>Batch PDF</span>
+              <span>{generatingPdf ? "Preparing…" : "Batch PDF"}</span>
             </button>
           </div>
         </div>
@@ -230,12 +270,11 @@ export default function PaySlipDashboard() {
                 key={p.id}
                 onClick={() => {
                   setQuickDatePreset(p.id);
-                  setCustomDate("");
                   setFromDate("");
                   setToDate("");
                 }}
                 className={`px-3 py-1 rounded-xl font-bold transition-all cursor-pointer ${
-                  quickDatePreset === p.id && !customDate && !fromDate
+                  quickDatePreset === p.id && !fromDate && !toDate
                     ? "bg-blue-600 text-white shadow-sm"
                     : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                 }`}
@@ -254,7 +293,6 @@ export default function PaySlipDashboard() {
                 value={fromDate}
                 onChange={(e) => {
                   setFromDate(e.target.value);
-                  setCustomDate("");
                 }}
                 className="px-2.5 py-1 bg-slate-50 border rounded-lg text-xs font-semibold text-slate-800 outline-none"
               />
@@ -267,7 +305,6 @@ export default function PaySlipDashboard() {
                 value={toDate}
                 onChange={(e) => {
                   setToDate(e.target.value);
-                  setCustomDate("");
                 }}
                 className="px-2.5 py-1 bg-slate-50 border rounded-lg text-xs font-semibold text-slate-800 outline-none"
               />
@@ -277,10 +314,15 @@ export default function PaySlipDashboard() {
       </div>
 
       {/* Pay Slips & Batch Release Table */}
-      <div ref={tableRef} className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden">
+      <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden">
         {isLoading ? (
           <div className="p-12 text-center text-xs text-slate-400">Loading payslip records...</div>
-        ) : isError || summaryError ? <div className="p-12 text-center text-red-600">Unable to load payout records or summary. Check access and refresh.</div> : payouts.length === 0 ? (
+        ) : isError ? (
+          <div className="p-12 text-center text-xs text-red-600 space-y-2">
+            <p>{errorMessage(error, "Unable to load payout records. Check access and refresh.")}</p>
+            <button type="button" onClick={() => refetch()} className="underline">Retry</button>
+          </div>
+        ) : payouts.length === 0 ? (
           <div className="p-12 text-center text-slate-400 space-y-2">
             <FileText className="w-10 h-10 text-slate-300 mx-auto" />
             <p className="text-sm font-semibold text-slate-700">No payslips found</p>
@@ -304,8 +346,8 @@ export default function PaySlipDashboard() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {payouts.map((p) => {
-                  const workerName = p.worker_name || p.worker?.name || "Staff Member";
-                  const method = p.payment_method || p.worker?.payment_method || "transfer";
+                  const workerName = p.worker_name || p.worker?.name || EMPTY;
+                  const method = p.payment_method || p.worker?.payment_method;
                   const bank = p.bank_name || p.worker?.bank_name;
                   const accNum = p.account_number || p.worker?.account_number;
                   const accName = p.account_name || p.worker?.account_name;
@@ -315,13 +357,13 @@ export default function PaySlipDashboard() {
                       <td className="py-3.5 px-4">
                         <div className="font-mono font-bold text-blue-700">{p.reference}</div>
                         <div className="font-bold text-slate-900 mt-0.5">{workerName}</div>
-                        <div className="text-[10px] text-slate-400 font-mono">ID: {p.worker_id}</div>
+                        <div className="text-[10px] text-slate-400 font-mono">ID: {p.staff_id || p.worker_id}</div>
                       </td>
 
                       <td className="py-3.5 px-4">
                         <div className="font-semibold text-slate-800 flex items-center gap-1">
                           <Building2 className="w-3.5 h-3.5 text-slate-400" />
-                          {p.site_name || "Work Area"}
+                          {p.site_name || EMPTY}
                         </div>
                         <div className="text-[10px] text-slate-400">{p.date}</div>
                       </td>
@@ -335,37 +377,37 @@ export default function PaySlipDashboard() {
                           }`}
                         >
                           {method === "transfer" ? <Landmark className="w-3 h-3" /> : <Banknote className="w-3 h-3" />}
-                          {method === "transfer" ? "Bank Transfer" : "Cash Pay"}
+                          {method === "transfer" ? "Bank Transfer" : method === "cash" ? "Cash Pay" : "Not set"}
                         </span>
                       </td>
 
                       <td className="py-3.5 px-4">
-                        {method === "transfer" && (bank || accNum) ? (
+                        {method === "transfer" ? (
                           <div className="space-y-0.5">
                             <div className="font-bold text-slate-900 flex items-center gap-1">
                               <Landmark className="w-3.5 h-3.5 text-slate-400" />
-                              {bank || "Bank"}
+                              {bank || EMPTY}
                             </div>
                             <div className="text-[11px] font-mono font-bold text-blue-600">
-                              {accNum || "—"}
+                              {accNum || EMPTY}
                             </div>
                             <div className="text-[9px] text-slate-400 truncate max-w-[140px]">
-                              {accName || workerName}
+                              {accName || EMPTY}
                             </div>
                           </div>
                         ) : (
                           <div className="text-[11px] font-medium text-slate-500">
-                            Cash Voucher Disbursal
+                            {method === "cash" ? "Cash Voucher Disbursal" : EMPTY}
                           </div>
                         )}
                       </td>
 
                       <td className="py-3.5 px-4">
                         <div className="text-sm font-black text-slate-900">
-                          ₦{p.amount?.toLocaleString()}
+                          {money(p.amount)}
                         </div>
                         <div className="text-[10px] text-slate-400">
-                          {p.hours_worked || 8} hrs approved
+                          {p.hours_worked == null ? "Hours not recorded" : `${duration(p.hours_worked)} worked`}
                         </div>
                       </td>
 
@@ -424,7 +466,11 @@ export default function PaySlipDashboard() {
             </table>
           </div>
         )}
+        <Pagination result={payoutsData} page={page} onChange={setPage} />
       </div>
+      {summaryQuery.isError && (
+        <p className="text-xs text-red-600">{errorMessage(summaryQuery.error, "Could not load the payout summary.")}</p>
+      )}
 
       {/* Slip Viewer Modal */}
       <PayoutSlipModal

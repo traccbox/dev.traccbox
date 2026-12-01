@@ -7,25 +7,31 @@ import {
   Phone,
   Banknote,
   Clock,
-  UserCheck,
+  Eye,
 } from "lucide-react";
 import { useInfiniteSites, useWorkers } from "@/api/payout/hooks";
+import { EMPTY, errorMessage, money, workerSiteId } from "@/api/payout/utils";
 import RegisterWorkerModal from "./RegisterWorkerModal";
+import WorkerDetailModal from "./WorkerDetailModal";
 import SitePicker from "./SitePicker";
+import StatusBadge from "./StatusBadge";
+import Pagination, { usePageNumber } from "./Pagination";
 
 export default function WorkerRegistration() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedSiteId, setSelectedSiteId] = useState("");
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
+  const [detailWorkerId, setDetailWorkerId] = useState<string | null>(null);
   const sitesQuery = useInfiniteSites();
-  const sites = sitesQuery.data?.pages.flatMap(page => page.data) || [];
+  const sites = sitesQuery.data?.pages.flatMap((page) => page.data) || [];
 
-  const { data: workersData, isLoading } = useWorkers({
+  const filters = {
     search: searchQuery || undefined,
     site_id: selectedSiteId || undefined,
-  });
-
-  const workers = workersData?.data || [];
+  };
+  const [page, setPage] = usePageNumber(JSON.stringify(filters));
+  const workersQuery = useWorkers({ ...filters, page });
+  const workers = workersQuery.data?.data || [];
 
   return (
     <div className="space-y-6">
@@ -42,6 +48,7 @@ export default function WorkerRegistration() {
         </div>
 
         <button
+          type="button"
           onClick={() => setRegisterModalOpen(true)}
           className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-2 shadow-sm transition-colors cursor-pointer self-start sm:self-auto"
         >
@@ -68,13 +75,18 @@ export default function WorkerRegistration() {
 
       {/* Workers Table */}
       <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden">
-        {isLoading ? (
+        {workersQuery.isLoading ? (
           <div className="p-12 text-center text-xs text-slate-400">Loading daily workers...</div>
+        ) : workersQuery.isError ? (
+          <div className="p-12 text-center text-xs text-red-600">
+            {errorMessage(workersQuery.error, "Could not load workers. Check access and try again.")}
+          </div>
         ) : workers.length === 0 ? (
           <div className="p-12 text-center text-slate-400 space-y-3">
             <Users className="w-10 h-10 text-slate-300 mx-auto" />
             <p className="text-sm font-semibold text-slate-700">No workers registered for this view</p>
             <button
+              type="button"
               onClick={() => setRegisterModalOpen(true)}
               className="px-4 py-2 bg-blue-600 text-white rounded-xl text-xs font-bold hover:bg-blue-700 cursor-pointer inline-block"
             >
@@ -92,31 +104,35 @@ export default function WorkerRegistration() {
                   <th className="py-3.5 px-4">Assigned Site</th>
                   <th className="py-3.5 px-4">Daily Wage Rate</th>
                   <th className="py-3.5 px-4">Standard Hours</th>
-                  <th className="py-3.5 px-4">Registration Status</th>
+                  <th className="py-3.5 px-4">Status</th>
+                  <th className="py-3.5 px-4 text-right">Details</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {workers.map((w) => {
                   const siteName =
-                    typeof w.site === "object" ? w.site?.name : sites.find((s) => s.id === w.site_id)?.name || "Site";
+                    w.site_name ||
+                    (typeof w.site === "object" ? w.site?.name : undefined) ||
+                    sites.find((s) => s.id === workerSiteId(w))?.name ||
+                    EMPTY;
 
                   return (
                     <tr key={w.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="py-3.5 px-4">
-                        <div className="font-bold text-slate-900">{w.name}</div>
-                        <div className="text-[10px] font-mono text-blue-600 font-semibold">{w.id}</div>
+                        <div className="font-bold text-slate-900">{w.name || EMPTY}</div>
+                        <div className="text-[10px] font-mono text-blue-600 font-semibold">{w.staff_id || w.id}</div>
                       </td>
 
                       <td className="py-3.5 px-4">
                         <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-100 text-slate-800 border border-slate-200">
-                          {w.role || "Labourer"}
+                          {w.role || EMPTY}
                         </span>
                       </td>
 
                       <td className="py-3.5 px-4">
                         <div className="font-semibold text-slate-800 flex items-center gap-1">
                           <Phone className="w-3.5 h-3.5 text-slate-400" />
-                          {w.phone}
+                          {w.phone || EMPTY}
                         </div>
                       </td>
 
@@ -130,25 +146,35 @@ export default function WorkerRegistration() {
                       <td className="py-3.5 px-4">
                         <div className="font-extrabold text-slate-900 flex items-center gap-1">
                           <Banknote className="w-3.5 h-3.5 text-emerald-600" />
-                          ₦{(w.daily_wage || 7000).toLocaleString()}
+                          {money(w.daily_wage)}
                         </div>
-                        <div className="text-[9px] text-slate-400">
-                          ₦{Math.round(((w.daily_wage || 7000) / (w.standard_hours || 8)) * 100) / 100}/hr
-                        </div>
+                        {w.daily_wage != null && w.standard_hours > 0 && (
+                          <div className="text-[9px] text-slate-400">
+                            {money(Math.round((w.daily_wage / w.standard_hours) * 100) / 100)}/hr
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-3.5 px-4">
                         <div className="font-bold text-slate-800 flex items-center gap-1">
                           <Clock className="w-3.5 h-3.5 text-blue-600" />
-                          {w.standard_hours || 8} Hours
+                          {w.standard_hours ? `${w.standard_hours} Hours` : EMPTY}
                         </div>
                       </td>
 
                       <td className="py-3.5 px-4">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          <UserCheck className="w-3 h-3" />
-                          Active Today
-                        </span>
+                        <StatusBadge status={w.status} />
+                      </td>
+
+                      <td className="py-3.5 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => setDetailWorkerId(w.id)}
+                          className="px-2.5 py-1.5 border border-slate-200 hover:bg-slate-100 rounded-lg text-slate-700 font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-blue-600" />
+                          View
+                        </button>
                       </td>
                     </tr>
                   );
@@ -157,12 +183,14 @@ export default function WorkerRegistration() {
             </table>
           </div>
         )}
+        <Pagination result={workersQuery.data} page={page} onChange={setPage} />
       </div>
 
       <RegisterWorkerModal
         open={registerModalOpen}
         onClose={() => setRegisterModalOpen(false)}
       />
+      <WorkerDetailModal workerId={detailWorkerId} onClose={() => setDetailWorkerId(null)} />
     </div>
   );
 }

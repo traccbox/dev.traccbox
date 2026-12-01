@@ -1,11 +1,11 @@
-import React, { useState } from "react";
+import React from "react";
+import { Link } from "react-router-dom";
 import {
   Banknote,
   Building2,
   Users,
   Clock,
   Smartphone,
-  ShieldCheck,
   Calendar,
   FileText,
 } from "lucide-react";
@@ -24,22 +24,21 @@ export type PayoutTab =
   | "attendance"
   | "clockin";
 
+// `path` matches the sidebar links in Sidebar/menuData.ts.
+export const PAYOUT_TABS = [
+  { id: "board",      path: "/dashboard/payout",                 label: "Payout Board",         icon: Banknote   },
+  { id: "payslip",    path: "/dashboard/payout/payslips",        label: "Pay Slip & Disbursal", icon: FileText   },
+  { id: "sites",      path: "/dashboard/payout/sites",           label: "Sites & Geofences",    icon: Building2  },
+  { id: "workers",    path: "/dashboard/payout/workers",         label: "Register Workers",     icon: Users      },
+  { id: "attendance", path: "/dashboard/payout/attendance",      label: "Attendance Logs",      icon: Clock      },
+  { id: "clockin",    path: "/dashboard/payout/clock-in-portal", label: "Clock-In Portal",      icon: Smartphone },
+] as const;
+
 interface Props {
-  initialTab?: PayoutTab;
+  activeTab: PayoutTab;
 }
 
-export default function PayoutDashboard({ initialTab = "board" }: Props) {
-  const [activeTab, setActiveTab] = useState<PayoutTab>(initialTab);
-
-  const tabs = [
-    { id: "board",      label: "Payout Board",         icon: Banknote   },
-    { id: "payslip",    label: "Pay Slip & Disbursal",  icon: FileText   },
-    { id: "sites",      label: "Sites & Geofences",     icon: Building2  },
-    { id: "workers",    label: "Register Workers",       icon: Users      },
-    { id: "attendance", label: "Attendance Logs",        icon: Clock      },
-    { id: "clockin",    label: "Clock-In Portal",        icon: Smartphone },
-  ] as const;
-
+export default function PayoutDashboard({ activeTab }: Props) {
   return (
     <div className="space-y-4 pb-12">
       {/* ── Top Header ── */}
@@ -71,23 +70,20 @@ export default function PayoutDashboard({ initialTab = "board" }: Props) {
             </span>
           </div>
 
-          <div className="px-3 py-1.5 bg-emerald-50 text-emerald-800 rounded-xl text-xs font-bold flex items-center gap-1 border border-emerald-200">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Geofence Active</span>
-          </div>
         </div>
       </div>
 
       {/* ── Tabs Navigation ── */}
       <div className="flex items-center gap-2 border-b border-slate-200/80 pb-2 overflow-x-auto hide-scrollbar -mx-1 px-1">
-        {tabs.map((t) => {
+        {PAYOUT_TABS.map((t) => {
           const Icon = t.icon;
           const isActive = activeTab === t.id;
 
           return (
-            <button
+            <Link
               key={t.id}
-              onClick={() => setActiveTab(t.id as PayoutTab)}
+              to={t.path}
+              aria-current={isActive ? "page" : undefined}
               className={`px-3 md:px-4 py-2 md:py-2.5 rounded-xl text-[11px] md:text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                 isActive
                   ? "bg-blue-600 text-white shadow-md shadow-blue-600/20"
@@ -96,7 +92,7 @@ export default function PayoutDashboard({ initialTab = "board" }: Props) {
             >
               <Icon className="w-3.5 h-3.5 md:w-4 md:h-4" />
               <span>{t.label}</span>
-            </button>
+            </Link>
           );
         })}
       </div>
