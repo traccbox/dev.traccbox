@@ -12,6 +12,7 @@ import {
   Loader2,
   UserCheck,
   User,
+  ClipboardList,
 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { createFieldWorker, createStaff } from "@/api/auth";
@@ -22,7 +23,8 @@ import type {
   StaffPermissions,
   StaffCreateRequest,
 } from "@/api/types";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import PermissionsEditor from "@/components/permissions/PermissionsEditor";
 import { usePermissionsSchema, useRoleDefaults } from "@/api/permissions/hooks";
 import {
@@ -240,6 +242,12 @@ const roleOptions = [
     icon: <Briefcase className="w-7 h-7 mx-auto mb-2 text-purple-700" />,
   },
   {
+    key: "supervisor",
+    title: "Supervisor",
+    desc: "Runs a team on site from the mobile app: jobs, daily reports and incidents",
+    icon: <ClipboardList className="w-7 h-7 mx-auto mb-2 text-purple-700" />,
+  },
+  {
     key: "staff",
     title: "Staff",
     desc: "Basic staff access — view and complete assigned tasks",
@@ -344,6 +352,12 @@ const PermissionsSection = ({
 
   const loading = schemaQ.isLoading || defaultsQ.isLoading;
 
+  // A role with no saved defaults yet starts with nothing switched on.
+  React.useEffect(() => {
+    if (schemaQ.data && defaultsQ.isError) setPermissions(emptyFromSchema(schemaQ.data, false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [defaultsQ.isError, schemaQ.data]);
+
   return (
     <div className="bg-white rounded-xl shadow p-8 mb-6">
       <div className="flex items-center justify-between mb-4">
@@ -375,11 +389,18 @@ const PermissionsSection = ({
           Failed to load permissions schema.
         </div>
       ) : (
+        <>
+        {defaultsQ.isError && (
+          <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            No default permissions are saved for “{selectedRole}” yet, so everything starts switched off. Turn on what this person needs below.
+          </p>
+        )}
         <PermissionsEditor
           schema={schemaQ.data || {}}
           value={permissions}
           onChange={setPermissions}
         />
+        </>
       )}
     </div>
   );
@@ -525,7 +546,17 @@ const UserRoles = () => {
   const [activeTab, setActiveTab] = useState<
     "standard" | "fieldWorker" | "bulkUpload" // Add bulk upload button
   >("standard");
-  const [selectedRole, setSelectedRole] = useState("admin");
+  const [params] = useSearchParams();
+  const queryClient = useQueryClient();
+  // Arriving from "Add new supervisor": pre-pick the role and return afterwards.
+  const presetRole = params.get("role");
+  const returnTo = (() => {
+    const r = params.get("returnTo");
+    return r && r.startsWith("/dashboard/") ? r : null;
+  })();
+  const [selectedRole, setSelectedRole] = useState(
+    presetRole && roleOptions.some((r) => r.key === presetRole) ? presetRole : "admin",
+  );
 
   // Dynamic permissions map, hydrated from the API by PermissionsSection
   const [permissions, setPermissions] = useState<PermissionsMap>({});
@@ -652,7 +683,8 @@ const UserRoles = () => {
             ? "User created and invite sent!"
             : "Field worker created successfully!",
       });
-      Navigate("/dashboard/settings/team");
+      await queryClient.invalidateQueries({ queryKey: ["staff", companyId] });
+      Navigate(returnTo ?? "/dashboard/settings/team");
       // Reset form
       formRef.current.reset();
       setPassword("");
@@ -725,6 +757,12 @@ const UserRoles = () => {
           </p>
         </div>
       </div>
+
+      {returnTo && presetRole === "supervisor" && (
+        <p className="mb-4 ml-4 max-w-2xl rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-800">
+          You are adding a supervisor. The Supervisor role is already selected. After you save, you go back to Workforce &amp; Supervisor to choose their sites and pay.
+        </p>
+      )}
 
       <div className="mb-6 flex gap-3">
         <button

@@ -1,6 +1,8 @@
 import { inRange, periodRange, ymd } from "./dates";
 import type {
   DailyReport,
+  Incident,
+  IncidentSeverity,
   KpiComponent,
   KpiMetricConfig,
   ManualScore,
@@ -45,7 +47,15 @@ export const SYSTEM_METRICS: Record<
     description:
       "Daily reports filed on required days. On time = full credit, late = half, missing = none.",
   },
+  incident_control: {
+    label: "Incident control",
+    description:
+      "Starts at 100 and loses points for each incident logged in the period, more for serious ones.",
+  },
 };
+
+/** Points an incident takes off the incident-control score. */
+export const INCIDENT_PENALTY: Record<IncidentSeverity, number> = { low: 5, medium: 15, high: 30, critical: 50 };
 
 const pct = (part: number, total: number): number | null =>
   total > 0 ? Math.min(100, Math.max(0, (part / total) * 100)) : null;
@@ -97,6 +107,7 @@ export interface KpiInput {
   tasks: OperationalTask[];
   reports: DailyReport[];
   manualScores: ManualScore[];
+  incidents?: Incident[];
   metrics: KpiMetricConfig[];
   reportTemplate: ReportTemplate;
   now?: Date;
@@ -104,7 +115,7 @@ export interface KpiInput {
 
 type Evidence = { achievement: number | null; evidenceCount: number; detail: string };
 
-function systemMetric(key: SystemMetricKey, i: KpiInput, tasks: OperationalTask[], reports: DailyReport[]): Evidence {
+function systemMetric(key: SystemMetricKey, i: KpiInput, tasks: OperationalTask[], reports: DailyReport[], incidents: Incident[]): Evidence {
   const now = i.now ?? new Date();
   // Cancelled work is neither credit nor penalty.
   const live = tasks.filter((t) => t.status !== "cancelled");
@@ -139,6 +150,15 @@ function systemMetric(key: SystemMetricKey, i: KpiInput, tasks: OperationalTask[
       const assigned = rs.reduce((s, r) => s + r.workersAssigned, 0);
       return { achievement: pct(present, assigned), evidenceCount: rs.length, detail: `${present} present of ${assigned} assigned across ${rs.length} reports.` };
     }
+    case "incident_control": {
+      const lost = incidents.reduce((sum, x) => sum + INCIDENT_PENALTY[x.severity], 0);
+      const evidence = reports.length + incidents.length;
+      return {
+        achievement: evidence ? Math.max(0, 100 - lost) : null,
+        evidenceCount: evidence,
+        detail: incidents.length ? `${incidents.length} incident${incidents.length > 1 ? "s" : ""} logged, ${lost} points lost.` : `No incidents across ${reports.length} reports.`,
+      };
+    }
     case "report_compliance": {
       const [start, end] = periodRange(i.period);
       const today = ymd(now);
@@ -161,7 +181,15 @@ function systemMetric(key: SystemMetricKey, i: KpiInput, tasks: OperationalTask[
   }
 }
 
-function fieldMetric(field: ReportField | undefined, reports: DailyReport[]): Evidence {
+/** One report's answer to a number question, as 0–100. */
+export function numberAchievement(value: number, target: number, direction: "higher" | "lower"): number {
+  if (direction === "higher") return target > 0 ? Math.min(100, Math.max(0, (value / target) * 100)) : 100;
+  if (value <= target) return 100;
+  if (target <= 0) return 0;
+  return Math.max(0, 100 - ((value - target) / target) * 100); // twice the target scores 0
+}
+
+function fieldMetric(field: ReportField | undefined, reports: DailyReport[], metric: KpiMetricConfig): Evidence {
   if (!field) return { achievement: null, evidenceCount: 0, detail: "The linked report question no longer exists." };
   const values = reports
     .map((r) => r.answers[field.id])
@@ -174,7 +202,18 @@ function fieldMetric(field: ReportField | undefined, reports: DailyReport[]): Ev
     const yes = values.filter((v) => v === true).length;
     return { achievement: pct(yes, values.length), evidenceCount: values.length, detail: `“${field.label}” answered yes on ${yes} of ${values.length} reports.` };
   }
-  return { achievement: null, evidenceCount: 0, detail: "Only rating and yes/no questions can feed a KPI." };
+  if (field.type === "number") {
+    const nums = values.map(Number).filter((n) => !Number.isNaN(n));
+    const dir = metric.direction ?? "higher";
+    const target = metric.target ?? 0;
+    const mean = nums.length ? nums.reduce((s, n) => s + n, 0) / nums.length : 0;
+    return {
+      achievement: avg(nums.map((n) => numberAchievement(n, target, dir))),
+      evidenceCount: nums.length,
+      detail: `“${field.label}” averaged ${Math.round(mean * 10) / 10} per report against a target of ${dir === "lower" ? "at most" : "at least"} ${target}.`,
+    };
+  }
+  return { achievement: null, evidenceCount: 0, detail: "Only rating, yes/no and number questions can feed a KPI." };
 }
 
 export function getSupervisorKpi(input: KpiInput): SupervisorKpiResult {
@@ -184,14 +223,18 @@ export function getSupervisorKpi(input: KpiInput): SupervisorKpiResult {
     (r) => r.supervisorId === input.supervisorId && inRange(`${r.reportDate}T12:00:00`, range),
   );
 
+  const incidents = (input.incidents ?? []).filter(
+    (x) => x.supervisorId === input.supervisorId && inRange(x.reportedAt, range),
+  );
+
   const components: KpiComponent[] = input.metrics
     .filter((m) => m.enabled && m.weight > 0)
     .map((m) => {
       let ev: Evidence;
       if (m.source === "system" && m.systemKey) {
-        ev = systemMetric(m.systemKey, input, tasks, reports);
+        ev = systemMetric(m.systemKey, input, tasks, reports, incidents);
       } else if (m.source === "report_field") {
-        ev = fieldMetric(input.reportTemplate.fields.find((f) => f.id === m.fieldId), reports);
+        ev = fieldMetric(input.reportTemplate.fields.find((f) => f.id === m.fieldId), reports, m);
       } else {
         const s = input.manualScores.find(
           (x) => x.supervisorId === input.supervisorId && x.metricId === m.id && x.period === input.period,

@@ -68,7 +68,8 @@ export type SystemMetricKey =
   | "on_time_delivery"
   | "completion_rate"
   | "attendance_rate"
-  | "report_compliance";
+  | "report_compliance"
+  | "incident_control";
 
 export type KpiMetricSource = "system" | "report_field" | "manual";
 
@@ -80,7 +81,11 @@ export interface KpiMetricConfig {
   enabled: boolean;
   source: KpiMetricSource;
   systemKey?: SystemMetricKey; // source === "system"
-  fieldId?: string; // source === "report_field" (rating or yes/no field)
+  fieldId?: string; // source === "report_field" (rating, yes/no or number field)
+  /** Number questions only: is a bigger answer better (sales) or worse (defects)? */
+  direction?: "higher" | "lower";
+  /** Number questions only: the answer that earns 100% for one report. */
+  target?: number;
 }
 
 export type BonusMode = "none" | "proportional" | "tiered";
@@ -113,6 +118,8 @@ export interface TaskTemplate {
   requiresReview: boolean;
   requiresEvidence: boolean;
   checklist: string[];
+  /** What the checklist is called, e.g. "Patrol checkpoints" or "Opening routine". */
+  checklistLabel?: string;
 }
 
 export interface WorkspaceConfig {
@@ -120,6 +127,8 @@ export interface WorkspaceConfig {
   terms: Terminology;
   currency: CurrencyConfig;
   units: string[];
+  /** What kinds of incidents this business records (safety, failed delivery, patient fall…). */
+  incidentTypes: string[];
   report: ReportTemplate;
   kpi: KpiMetricConfig[];
   pay: PayRules;
@@ -149,6 +158,8 @@ export type SupervisorStatus = "invited" | "active" | "suspended";
 
 export interface Supervisor {
   id: string;
+  /** The staff record this supervisor is. Name, phone and email are managed there. */
+  staffId?: string;
   name: string;
   phone: string;
   email?: string;
@@ -186,6 +197,9 @@ export type TaskStatus =
 
 export type TaskPriority = "low" | "normal" | "high" | "urgent";
 
+/** Was the update sent from inside the location's geofence? Worked out by the mobile app / server. */
+export type SiteCheck = "on_site" | "near_site" | "off_site" | "unknown";
+
 export interface TaskProgressEntry {
   id: string;
   increment: number;
@@ -195,12 +209,17 @@ export interface TaskProgressEntry {
   source: "mobile" | "dashboard";
   note: string;
   evidence: string[];
+  site?: SiteCheck;
+  distanceM?: number;
 }
 
 export interface ChecklistItem {
   id: string;
   label: string;
   done: boolean;
+  /** When it was ticked, and where from (patrol checkpoints, opening routines). */
+  doneAt?: string;
+  site?: SiteCheck;
 }
 
 export interface OperationalTask {
@@ -233,6 +252,26 @@ export interface OperationalTask {
   completedAt?: string;
   createdAt: string;
   createdBy: string;
+  /** Set when a routine created this task for one day. */
+  scheduleId?: string;
+  occurrenceDate?: string; // YYYY-MM-DD
+}
+
+/** A repeating job: the system creates the task on each chosen day. */
+export interface RoutineSchedule {
+  id: string;
+  title: string;
+  templateId?: string;
+  locationId: string;
+  supervisorId: string;
+  workerIds: string[];
+  days: number[]; // 0 = Sunday … 6 = Saturday
+  startHour: number;
+  dueHour: number;
+  target: number;
+  unit: string;
+  active: boolean;
+  createdAt: string;
 }
 
 // ─── Daily reports ──────────────────────────────────────────────────────────
@@ -240,19 +279,54 @@ export interface OperationalTask {
 export type ReportReviewStatus = "submitted" | "approved" | "returned";
 export type ReportAnswer = string | number | boolean;
 
+export type AttendanceStatus = "present" | "late" | "absent";
+
+export interface AttendanceMark {
+  workerId: string;
+  status: AttendanceStatus;
+}
+
 export interface DailyReport {
   id: string;
   supervisorId: string;
   locationId: string;
   reportDate: string; // YYYY-MM-DD
   workersAssigned: number;
-  workersPresent: number;
+  workersPresent: number; // present + late
+  /** Who was there. Older reports only have the two counts above. */
+  attendance?: AttendanceMark[];
+  site?: SiteCheck;
+  distanceM?: number;
   answers: Record<string, ReportAnswer>;
   submittedAt: string;
   source: "mobile" | "dashboard";
   reviewStatus: ReportReviewStatus;
   reviewNote?: string;
   reviewedAt?: string;
+}
+
+// ─── Incidents ──────────────────────────────────────────────────────────────
+
+export type IncidentSeverity = "low" | "medium" | "high" | "critical";
+export type IncidentStatus = "open" | "investigating" | "closed";
+
+export interface Incident {
+  id: string;
+  code: string; // INC-001
+  type: string; // one of config.incidentTypes
+  severity: IncidentSeverity;
+  title: string;
+  description: string;
+  locationId: string;
+  supervisorId: string;
+  reportedAt: string;
+  reportedBy: string;
+  source: "mobile" | "dashboard";
+  status: IncidentStatus;
+  ownerId?: string; // the supervisor responsible for follow-up
+  resolution?: string;
+  closedAt?: string;
+  site?: SiteCheck;
 }
 
 // ─── KPI ────────────────────────────────────────────────────────────────────
@@ -320,8 +394,10 @@ export interface WorkspaceData {
   supervisors: Supervisor[];
   workers: Worker[];
   templates: TaskTemplate[];
+  schedules: RoutineSchedule[];
   tasks: OperationalTask[];
   reports: DailyReport[];
+  incidents: Incident[];
   manualScores: ManualScore[];
   payroll: SupervisorPayrollRecord[];
 }

@@ -4,7 +4,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { planningScore } from "@/api/supervisor-kpi/kpi";
 import { useWorkforce } from "./store";
 import { useConfirm } from "./Confirm";
-import { Field, Panel, PriorityPill, Pill, ProgressBar, TaskStatusPill, areaCls, btnDanger, btnGhost, btnPrimary, fmtDateTime, inputCls, lower, useTerms } from "./ui";
+import { SiteBadge, Field, Panel, PriorityPill, Pill, ProgressBar, TaskStatusPill, areaCls, btnDanger, btnGhost, btnPrimary, fmtDateTime, inputCls, lower, useTerms } from "./ui";
 
 const TaskDetail: React.FC<{ taskId: string | null; onClose: () => void }> = ({ taskId, onClose }) => {
   const w = useWorkforce();
@@ -67,11 +67,12 @@ const TaskDetail: React.FC<{ taskId: string | null; onClose: () => void }> = ({ 
           </div>
 
           {task.checklist.length > 0 && (
-            <Panel title="Checklist" bodyClassName="space-y-1.5 p-3">
+            <Panel title={w.templates.find((t) => t.id === task.templateId)?.checklistLabel ?? "Checklist"} subtitle={`${task.checklist.filter((c) => c.done).length} of ${task.checklist.length} done`} bodyClassName="space-y-1.5 p-3">
               {task.checklist.map((c) => (
                 <label key={c.id} className="flex cursor-pointer items-center gap-2 text-sm">
                   <input type="checkbox" checked={c.done} onChange={() => w.toggleChecklist(task.id, c.id)} className="h-4 w-4 accent-[#1658E5]" />
-                  <span className={c.done ? "text-gray-400 line-through" : "text-gray-800"}>{c.label}</span>
+                  <span className={`flex-1 ${c.done ? "text-gray-400 line-through" : "text-gray-800"}`}>{c.label}</span>
+                  {c.done && c.doneAt && <span className="flex items-center gap-1.5 text-[11px] text-gray-400">{new Date(c.doneAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}<SiteBadge site={c.site} /></span>}
                 </label>
               ))}
             </Panel>
@@ -116,7 +117,7 @@ const TaskDetail: React.FC<{ taskId: string | null; onClose: () => void }> = ({ 
                 {[...task.progress].reverse().map((p) => (
                   <li key={p.id} className="space-y-0.5 px-4 py-2.5 text-xs">
                     <div className="flex justify-between"><span className="font-medium text-gray-800">+{p.increment} → {p.cumulative} {task.unit}</span><span className="text-gray-400">{fmtDateTime(p.createdAt)}</span></div>
-                    <div className="text-gray-500">{p.recordedBy} {p.source === "dashboard" && <Pill>Dashboard</Pill>} — {p.note}{p.evidence.length ? ` · ${p.evidence.join(", ")}` : ""}</div>
+                    <div className="text-gray-500">{p.recordedBy} {p.source === "dashboard" ? <Pill>Dashboard</Pill> : <SiteBadge site={p.site} distanceM={p.distanceM} />} — {p.note}{p.evidence.length ? ` · ${p.evidence.join(", ")}` : ""}</div>
                   </li>
                 ))}
               </ul>

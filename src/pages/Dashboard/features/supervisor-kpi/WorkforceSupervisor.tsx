@@ -11,6 +11,9 @@ import Supervisors from "./Supervisors";
 import SupervisorDetail from "./SupervisorDetail";
 import Tasks from "./Tasks";
 import Reports from "./Reports";
+import Workers from "./Workers";
+import WorkerDetail from "./WorkerDetail";
+import Incidents from "./Incidents";
 import KpiPage from "./KpiPage";
 import Payroll from "./Payroll";
 import Setup from "./Setup";
@@ -35,8 +38,10 @@ const Shell: React.FC = () => {
   const tabs: [string, string][] = [
     ["", "Overview"],
     ["supervisors", cap(T.supervisors)],
+    ["workers", cap(T.workers)],
     ["tasks", cap(T.tasks)],
     ["reports", "Daily reports"],
+    ["incidents", "Incidents"],
     ["kpi", "Scorecards"],
     ["payroll", "Payroll"],
     ["setup", "Setup"],
@@ -69,7 +74,10 @@ const Shell: React.FC = () => {
         <Route index element={<Overview />} />
         <Route path="supervisors" element={<Supervisors />} />
         <Route path="supervisors/:id" element={<SupervisorDetail />} />
+        <Route path="workers" element={<Workers />} />
+        <Route path="workers/:id" element={<WorkerDetail />} />
         <Route path="tasks" element={<Tasks />} />
+        <Route path="incidents" element={<Incidents />} />
         <Route path="reports" element={<Reports />} />
         <Route path="kpi" element={<KpiPage />} />
         <Route path="payroll" element={<Payroll />} />

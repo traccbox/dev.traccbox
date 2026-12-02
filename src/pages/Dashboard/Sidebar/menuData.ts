@@ -129,6 +129,11 @@ export const sidebarMenus: SidebarMenuConfig[] = [
         permission: ["order_task_management", "view_orders"],
       },
       {
+        label: "Workers",
+        to: "/dashboard/workforce-supervisor/workers",
+        permission: ["order_task_management", "view_orders"],
+      },
+      {
         label: "Tasks & Assignments",
         to: "/dashboard/workforce-supervisor/tasks",
         permission: ["order_task_management", "view_orders"],
@@ -136,6 +141,11 @@ export const sidebarMenus: SidebarMenuConfig[] = [
       {
         label: "Daily Reports",
         to: "/dashboard/workforce-supervisor/reports",
+        permission: ["order_task_management", "view_orders"],
+      },
+      {
+        label: "Incidents",
+        to: "/dashboard/workforce-supervisor/incidents",
         permission: ["order_task_management", "view_orders"],
       },
       {

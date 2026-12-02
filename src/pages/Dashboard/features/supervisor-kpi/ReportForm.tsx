@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ymd } from "@/api/supervisor-kpi/dates";
-import type { ReportAnswer, ReportField } from "@/api/supervisor-kpi/types";
+import type { AttendanceStatus, ReportAnswer, ReportField } from "@/api/supervisor-kpi/types";
 import { useWorkforce } from "./store";
 import { Field, areaCls, btnGhost, btnPrimary, cap, inputCls, lower, useTerms } from "./ui";
 
@@ -64,20 +64,25 @@ const ReportForm: React.FC<{ open: boolean; onClose: () => void; supervisorId?: 
   const [date, setDate] = useState(ymd(new Date()));
   const [assigned, setAssigned] = useState("");
   const [present, setPresent] = useState("");
+  const [roster, setRoster] = useState<Record<string, AttendanceStatus>>({});
   const [answers, setAnswers] = useState<Record<string, ReportAnswer | undefined>>({});
   const [touched, setTouched] = useState(false);
 
   useEffect(() => {
     if (!open) return;
-    setSup(supervisorId ?? ""); setDate(ymd(new Date())); setAnswers({}); setTouched(false); setPresent("");
+    setSup(supervisorId ?? ""); setDate(ymd(new Date())); setAnswers({}); setTouched(false); setPresent(""); setRoster({});
     setAssigned(supervisorId ? String(workers.filter((x) => x.supervisorId === supervisorId && x.status === "active").length) : "");
   }, [open, supervisorId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const s = supervisors.find((x) => x.id === sup);
   const { fields, includeAttendance } = config.report;
-  const aN = Number(assigned), pN = Number(present);
+  const team = workers.filter((x) => x.supervisorId === sup && x.status === "active");
+  const useRoster = includeAttendance && team.length > 0;
+  const marked = team.filter((x) => roster[x.id]);
+  const aN = useRoster ? team.length : Number(assigned);
+  const pN = useRoster ? team.filter((x) => roster[x.id] && roster[x.id] !== "absent").length : Number(present);
   const missing = fields.filter((f) => f.required && (answers[f.id] === undefined || answers[f.id] === ""));
-  const attendanceBad = includeAttendance && (assigned === "" || present === "" || pN > aN || aN < 0 || pN < 0);
+  const attendanceBad = includeAttendance && (useRoster ? marked.length < team.length : assigned === "" || present === "" || pN > aN || aN < 0 || pN < 0);
   const valid = !!s && !!date && missing.length === 0 && !attendanceBad;
   const exists = reports.some((r) => r.supervisorId === sup && r.reportDate === date && r.reviewStatus !== "returned");
 
@@ -87,6 +92,8 @@ const ReportForm: React.FC<{ open: boolean; onClose: () => void; supervisorId?: 
     addReport({
       supervisorId: s.id, locationId: s.locationIds[0] ?? "", reportDate: date,
       workersAssigned: includeAttendance ? aN : 0, workersPresent: includeAttendance ? pN : 0,
+      attendance: useRoster ? team.map((x) => ({ workerId: x.id, status: roster[x.id] })) : undefined,
+      site: "unknown",
       answers: Object.fromEntries(Object.entries(answers).filter(([, v]) => v !== undefined)) as Record<string, ReportAnswer>,
     });
     toast.success("Report filed on behalf of " + s.name);
@@ -112,7 +119,28 @@ const ReportForm: React.FC<{ open: boolean; onClose: () => void; supervisorId?: 
           </div>
           {exists && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">A report already exists for this day. Filing again replaces it.</p>}
 
-          {includeAttendance && (
+          {useRoster && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-gray-700">Who was there? <span className="text-red-500">*</span></span>
+                <button type="button" className="text-xs font-medium text-[#1658E5]" onClick={() => setRoster(Object.fromEntries(team.map((x) => [x.id, "present" as AttendanceStatus])))}>Mark everyone present</button>
+              </div>
+              <ul className="divide-y divide-gray-50 rounded-xl border border-gray-100">
+                {team.map((x) => (
+                  <li key={x.id} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
+                    <span className="truncate text-gray-800">{x.name}</span>
+                    <span className="flex gap-1">
+                      {(["present", "late", "absent"] as AttendanceStatus[]).map((st) => (
+                        <button key={st} type="button" onClick={() => setRoster({ ...roster, [x.id]: st })} className={`h-7 rounded-md border px-2 text-xs font-medium ${roster[x.id] === st ? (st === "absent" ? "border-red-500 bg-red-500 text-white" : st === "late" ? "border-amber-500 bg-amber-500 text-white" : "border-emerald-600 bg-emerald-600 text-white") : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}>{st[0].toUpperCase() + st.slice(1)}</button>
+                      ))}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <p className="text-[11px] text-gray-500">{touched && marked.length < team.length ? <span className="text-red-600">Mark every person before filing. </span> : null}{marked.length} of {team.length} marked · {pN} present or late</p>
+            </div>
+          )}
+          {includeAttendance && !useRoster && (
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label={`${cap(T.workers)} assigned`} required><input type="number" min={0} className={inputCls} value={assigned} onChange={(e) => setAssigned(e.target.value)} /></Field>
               <Field label={`${cap(T.workers)} present`} required><input type="number" min={0} className={`${inputCls} ${touched && attendanceBad ? "border-red-300" : ""}`} value={present} onChange={(e) => setPresent(e.target.value)} />

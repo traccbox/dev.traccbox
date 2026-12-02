@@ -41,6 +41,14 @@ const isWorkspace = (w: unknown): w is Workspace => {
   return !!x?.id && !!x.config?.terms && Array.isArray(x.supervisors) && Array.isArray(x.locations);
 };
 
+/** Older saves lack newer collections; give them safe defaults. */
+const hydrate = (w: Workspace): Workspace => ({
+  ...w,
+  schedules: w.schedules ?? [],
+  incidents: w.incidents ?? [],
+  config: { ...w.config, incidentTypes: w.config.incidentTypes ?? getPreset(w.config.industry).incidentTypes },
+});
+
 /**
  * Restore saved workspaces. `legacy` is the earlier single-workspace format,
  * which is converted into the first workspace so nothing set up is lost.
@@ -56,7 +64,7 @@ export function loadRoot(current: string | null, legacy: string | null): Workspa
 
   const saved = parse(current);
   if (saved && Array.isArray(saved.workspaces)) {
-    const workspaces: Workspace[] = saved.workspaces.filter(isWorkspace);
+    const workspaces: Workspace[] = saved.workspaces.filter(isWorkspace).map(hydrate);
     const activeId = workspaces.some((w) => w.id === saved.activeId) ? saved.activeId : (workspaces[0]?.id ?? null);
     return { activeId, workspaces };
   }
@@ -66,7 +74,7 @@ export function loadRoot(current: string | null, legacy: string | null): Workspa
     const { setupDone: _done, ...data } = old;
     const ws: Workspace = {
       ...emptyWorkspaceData(),
-      ...data,
+      ...hydrate(data),
       locations: (data.locations ?? []).map((l: WorkLocation) => ({ ...l, source: l.source ?? "local" })),
       id: uid("ws"),
       name: getPreset(data.config.industry).label,

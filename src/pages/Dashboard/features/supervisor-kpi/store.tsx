@@ -11,9 +11,13 @@ import {
   syncWorkAreaLocations,
   type NewWorkspaceInput,
 } from "@/api/supervisor-kpi/workspaces";
+import { routinesDue, taskFromRoutine } from "@/api/supervisor-kpi/routines";
 import type {
   DailyReport,
+  Incident,
+  IncidentStatus,
   OperationalTask,
+  RoutineSchedule,
   PayItem,
   Supervisor,
   SupervisorKpiResult,
@@ -35,7 +39,7 @@ import type {
  * Until the backend exists this persists to localStorage. Each action maps to
  * one future API call, so swapping persistence for HTTP changes no screen.
  */
-const STORAGE_KEY = "workforce-supervisor:v3";
+const STORAGE_KEY = "workforce-supervisor:v4";
 const LEGACY_KEY = "workforce-supervisor:v2";
 
 const load = (): WorkspaceRoot => {
@@ -50,6 +54,8 @@ const load = (): WorkspaceRoot => {
 const NONE: Workspace = { ...emptyWorkspaceData(), id: "", name: "", createdAt: "" };
 
 export interface NewSupervisorInput {
+  staffId?: string;
+  status?: Supervisor["status"];
   name: string;
   phone: string;
   email?: string;
@@ -77,6 +83,9 @@ export interface NewTaskInput {
   dueAt: string;
   checklist: string[];
 }
+
+export type NewIncidentInput = Pick<Incident, "type" | "severity" | "title" | "description" | "locationId" | "supervisorId"> & { ownerId?: string };
+export type NewRoutineInput = Omit<RoutineSchedule, "id" | "createdAt" | "active">;
 
 type NewReportInput = Omit<DailyReport, "id" | "submittedAt" | "reviewStatus" | "source">;
 
@@ -113,6 +122,16 @@ interface Store extends Workspace {
   reviewTask: (id: string, approvedOutput: number, note: string) => void;
   returnTask: (id: string, reason: string) => void;
   toggleChecklist: (taskId: string, itemId: string) => void;
+
+  addIncident: (i: NewIncidentInput) => Incident;
+  updateIncident: (id: string, patch: Partial<Incident>) => void;
+  setIncidentStatus: (id: string, status: IncidentStatus, resolution?: string) => void;
+
+  addRoutine: (r: NewRoutineInput) => void;
+  updateRoutine: (id: string, patch: Partial<RoutineSchedule>) => void;
+  removeRoutine: (id: string) => void;
+  /** Create today's tasks for every routine that doesn't have one yet. Returns how many. */
+  generateRoutines: (date?: Date) => number;
 
   addReport: (r: NewReportInput) => void;
   reviewReport: (id: string, status: "approved" | "returned", note: string) => void;
@@ -163,7 +182,7 @@ export const WorkforceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const kpiWith = useCallback(
     (d: Workspace, supervisorId: string, p: string) =>
       getSupervisorKpi({
-        supervisorId, period: p, tasks: d.tasks, reports: d.reports, manualScores: d.manualScores,
+        supervisorId, period: p, tasks: d.tasks, reports: d.reports, manualScores: d.manualScores, incidents: d.incidents,
         metrics: d.config.kpi, reportTemplate: d.config.report,
       }),
     [],
@@ -223,7 +242,8 @@ export const WorkforceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       addSupervisor: (s) => {
         const now = new Date().toISOString();
-        const sup: Supervisor = { id: uid("sup"), ...s, status: "invited", invitedAt: now, createdAt: now };
+        const status = s.status ?? "invited";
+        const sup: Supervisor = { id: uid("sup"), ...s, status, invitedAt: now, activatedAt: status === "active" ? now : undefined, createdAt: now };
         patch((d) => ({ supervisors: [...d.supervisors, sup] }));
         return sup;
       },
@@ -261,7 +281,7 @@ export const WorkforceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             status: t.status === "assigned" || t.status === "rework" ? "in_progress" : t.status,
             progress: [
               ...t.progress,
-              { id: uid("prg"), increment, cumulative, createdAt: new Date().toISOString(), recordedBy: "Admin (on behalf)", source: "dashboard", note, evidence },
+              { id: uid("prg"), increment, cumulative, createdAt: new Date().toISOString(), recordedBy: "Admin (on behalf)", source: "dashboard", note, evidence, site: "unknown" },
             ],
           };
         }),
@@ -284,8 +304,48 @@ export const WorkforceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         })),
       toggleChecklist: (taskId, itemId) =>
         mapTask(taskId, (t) => ({
-          ...t, checklist: t.checklist.map((c) => (c.id === itemId ? { ...c, done: !c.done } : c)),
+          ...t,
+          checklist: t.checklist.map((c) =>
+            c.id !== itemId ? c : c.done ? { ...c, done: false, doneAt: undefined, site: undefined } : { ...c, done: true, doneAt: new Date().toISOString(), site: "unknown" },
+          ),
         })),
+
+      addIncident: (input) => {
+        const maxN = data.incidents.reduce((m, x) => Math.max(m, Number(x.code.replace(/\D/g, "")) || 0), 0);
+        const inc: Incident = {
+          id: uid("inc"), code: `INC-${String(maxN + 1).padStart(3, "0")}`, ...input,
+          ownerId: input.ownerId ?? input.supervisorId,
+          reportedAt: new Date().toISOString(), reportedBy: "Admin (on behalf)", source: "dashboard", status: "open", site: "unknown",
+        };
+        patch((d) => ({ incidents: [inc, ...d.incidents] }));
+        return inc;
+      },
+      updateIncident: (id, p) => patch((d) => ({ incidents: d.incidents.map((x) => (x.id === id ? { ...x, ...p } : x)) })),
+      setIncidentStatus: (id, status, resolution) =>
+        patch((d) => ({
+          incidents: d.incidents.map((x) =>
+            x.id !== id ? x : { ...x, status, resolution: resolution ?? x.resolution, closedAt: status === "closed" ? new Date().toISOString() : undefined },
+          ),
+        })),
+
+      addRoutine: (r) =>
+        patch((d) => ({ schedules: [...d.schedules, { id: uid("rtn"), ...r, active: true, createdAt: new Date().toISOString() }] })),
+      updateRoutine: (id, p) => patch((d) => ({ schedules: d.schedules.map((x) => (x.id === id ? { ...x, ...p } : x)) })),
+      removeRoutine: (id) => patch((d) => ({ schedules: d.schedules.filter((x) => x.id !== id) })),
+      generateRoutines: (date = new Date()) => {
+        const due = routinesDue(data.schedules, data.tasks, date);
+        if (due.length === 0) return 0;
+        const maxN = data.tasks.reduce((m, t) => Math.max(m, Number(t.code.replace(/\D/g, "")) || 0), 1000);
+        const fresh = due.map((s, i) => taskFromRoutine(s, date, maxN + 1 + i, data.templates));
+        // Re-check inside the updater so a double click never creates duplicates.
+        patch((d) => ({
+          tasks: [
+            ...fresh.filter((f) => !d.tasks.some((t) => t.scheduleId === f.scheduleId && t.occurrenceDate === f.occurrenceDate)),
+            ...d.tasks,
+          ],
+        }));
+        return fresh.length;
+      },
 
       addReport: (r) =>
         patch((d) => ({

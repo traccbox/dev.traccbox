@@ -5,7 +5,7 @@ import { ymd } from "@/api/supervisor-kpi/dates";
 import type { ReportReviewStatus } from "@/api/supervisor-kpi/types";
 import { useWorkforce } from "./store";
 import ReportForm, { formatAnswer } from "./ReportForm";
-import { Avatar, Empty, Panel, Pill, ReviewPill, btnDanger, btnGhost, btnPrimary, cap, inputCls, lower, useTerms, WEEKDAY_NAMES } from "./ui";
+import { AttendancePill, SiteBadge, Avatar, Empty, Panel, Pill, ReviewPill, btnDanger, btnGhost, btnPrimary, cap, inputCls, lower, useTerms, WEEKDAY_NAMES, selectCls } from "./ui";
 
 const Reports: React.FC = () => {
   const w = useWorkforce();
@@ -59,13 +59,13 @@ const Reports: React.FC = () => {
 
       <Panel bodyClassName="p-3">
         <div className="flex flex-wrap gap-2">
-          <select className={`${inputCls} w-auto`} value={status} onChange={(e) => { const n = new URLSearchParams(params); e.target.value === "all" ? n.delete("filter") : n.set("filter", e.target.value); setParams(n, { replace: true }); }}>
+          <select className={selectCls} value={status} onChange={(e) => { const n = new URLSearchParams(params); if (e.target.value === "all") n.delete("filter"); else n.set("filter", e.target.value); setParams(n, { replace: true }); }}>
             <option value="all">All statuses</option>
             <option value="submitted">Awaiting review</option>
             <option value="approved">Approved</option>
             <option value="returned">Returned</option>
           </select>
-          <select className={`${inputCls} w-auto`} value={sup} onChange={(e) => setSup(e.target.value)}>
+          <select className={selectCls} value={sup} onChange={(e) => setSup(e.target.value)}>
             <option value="all">All {lower(T.supervisors)}</option>
             {w.supervisors.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
@@ -93,6 +93,7 @@ const Reports: React.FC = () => {
                   </div>
                   <div className="flex items-center gap-2">
                     {r.source === "dashboard" && <Pill>Filed by admin</Pill>}
+                    {r.source === "mobile" && <SiteBadge site={r.site} />}
                     <ReviewPill status={r.reviewStatus} />
                     {open ? <ChevronUp className="h-4 w-4 text-gray-400" /> : <ChevronDown className="h-4 w-4 text-gray-400" />}
                   </div>
@@ -104,6 +105,19 @@ const Reports: React.FC = () => {
                         <div key={f.id}><dt className="text-xs text-gray-500">{f.label}</dt><dd className="text-gray-800">{formatAnswer(f, r.answers[f.id])}</dd></div>
                       ))}
                     </dl>
+                    {r.attendance && r.attendance.length > 0 && (
+                      <div className="rounded-xl border border-gray-100 p-3">
+                        <div className="mb-2 text-xs font-medium text-gray-700">Who was there</div>
+                        <ul className="grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
+                          {r.attendance.map((a) => (
+                            <li key={a.workerId} className="flex items-center justify-between text-xs">
+                              <span className="truncate text-gray-700">{w.workers.find((x) => x.id === a.workerId)?.name ?? "Removed"}</span>
+                              <AttendancePill status={a.status} />
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                     {w.config.report.fields.length === 0 && <p className="text-xs text-gray-400">This workspace’s report form only collects attendance.</p>}
                     {r.reviewNote && <p className="rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-600">Review note: {r.reviewNote}</p>}
                     {r.reviewStatus === "submitted" && (

@@ -159,3 +159,119 @@ test("a location with assigned people or open work can't be removed", () => {
   assert.ok(locationInUse(ws, ws.supervisors[0].locationIds[0]));
   assert.equal(locationInUse(ws, "unused"), null);
 });
+
+// ─── Industry coverage ──────────────────────────────────────────────────────
+
+import { numberAchievement, INCIDENT_PENALTY } from "./kpi";
+import { routinesDue, taskFromRoutine } from "./routines";
+import { siteCheck } from "./site";
+import { workerAttendance } from "./workers";
+import type { DailyReport, Incident } from "./types";
+
+test("number answers score by direction and target", () => {
+  assert.equal(numberAchievement(30, 30, "lower"), 100);
+  assert.equal(numberAchievement(0, 30, "lower"), 100);
+  assert.equal(numberAchievement(45, 30, "lower"), 50);
+  assert.equal(numberAchievement(90, 30, "lower"), 0);
+  assert.equal(numberAchievement(1, 0, "lower"), 0);
+  assert.equal(numberAchievement(250000, 500000, "higher"), 50);
+  assert.equal(numberAchievement(900000, 500000, "higher"), 100);
+});
+
+test("a number question can drive a KPI in the supervisor's score", () => {
+  const { config } = buildIndustryConfig("manufacturing");
+  const defects = config.report.fields.find((f) => f.label === "Defects found")!;
+  const metric = config.kpi.find((m) => m.fieldId === defects.id)!;
+  assert.equal(metric.direction, "lower");
+  const rep = (d: string, n: number): DailyReport => ({
+    id: d, supervisorId: "s1", locationId: "l", reportDate: d, workersAssigned: 1, workersPresent: 1,
+    answers: { [defects.id]: n }, submittedAt: `${d}T17:00:00`, source: "mobile", reviewStatus: "approved",
+  });
+  const period = currentPeriod();
+  const r = getSupervisorKpi({
+    supervisorId: "s1", period, tasks: [], reports: [rep(`${period}-02`, 5), rep(`${period}-03`, 7.5)],
+    manualScores: [], metrics: [metric], reportTemplate: config.report,
+  });
+  assert.equal(Math.round(r.score!), 75); // (100 + 50) / 2
+});
+
+test("incident control loses points by severity and is N/A without any evidence", () => {
+  const { config } = buildIndustryConfig("construction");
+  const metric = config.kpi.find((m) => m.systemKey === "incident_control")!;
+  assert.ok(metric.enabled && metric.weight > 0);
+  const period = currentPeriod();
+  const inc = (severity: Incident["severity"]): Incident => ({
+    id: severity, code: "INC-1", type: "x", severity, title: "t", description: "", locationId: "l", supervisorId: "s1",
+    reportedAt: `${period}-05T10:00:00`, reportedBy: "s", source: "mobile", status: "open",
+  });
+  const base = { supervisorId: "s1", period, tasks: [], reports: [], manualScores: [], metrics: [metric], reportTemplate: config.report };
+  assert.equal(getSupervisorKpi(base).score, null);
+  assert.equal(getSupervisorKpi({ ...base, incidents: [inc("high"), inc("low")] }).score, 100 - INCIDENT_PENALTY.high - INCIDENT_PENALTY.low);
+  assert.equal(getSupervisorKpi({ ...base, incidents: [inc("critical"), inc("critical")] }).score, 0);
+});
+
+test("every industry ships routines, incident types and a sample that all line up", () => {
+  for (const p of INDUSTRY_PRESETS) {
+    const { config, templates } = buildIndustryConfig(p.key);
+    const data = buildSampleData(p.key, config, templates);
+    assert.ok(config.incidentTypes.length >= 4, `${p.key} incident types`);
+    assert.ok(data.incidents.length >= 1, `${p.key} incidents`);
+    assert.equal(data.schedules.length, p.routines.length, `${p.key} routines`);
+    for (const s of data.schedules) assert.ok(templates.some((t) => t.id === s.templateId), `${p.key} routine template`);
+    for (const i of data.incidents) assert.ok(config.incidentTypes.includes(i.type), `${p.key} incident type`);
+    for (const r of data.reports) {
+      assert.equal(r.attendance?.length, r.workersAssigned, `${p.key} roster size`);
+      assert.equal(r.attendance?.filter((a) => a.status !== "absent").length, r.workersPresent, `${p.key} present count`);
+    }
+  }
+});
+
+test("the industries that need them ship the right extras", () => {
+  const cfg = (k: Parameters<typeof buildIndustryConfig>[0]) => buildIndustryConfig(k);
+  const labels = (k: Parameters<typeof buildIndustryConfig>[0]) => cfg(k).config.kpi.filter((m) => m.enabled).map((m) => m.label);
+  assert.ok(labels("manufacturing").includes("Defect control") && labels("manufacturing").includes("Machine uptime"));
+  assert.ok(labels("logistics").includes("Delivery success"));
+  assert.ok(labels("retail").includes("Sales vs target"));
+  assert.ok(labels("facilities").includes("SLA compliance") && labels("facilities").includes("Client sign-off"));
+  assert.ok(labels("healthcare").includes("Incident control") && labels("construction").includes("Incident control"));
+  const patrol = cfg("facilities").templates.find((t) => t.name === "Security patrol")!;
+  assert.equal(patrol.checklistLabel, "Patrol checkpoints");
+  assert.ok(patrol.checklist.length >= 4);
+  assert.ok(cfg("retail").templates.some((t) => t.name === "Opening routine") && cfg("retail").templates.some((t) => t.name === "Closing routine"));
+});
+
+test("routines create one task per scheduled day, never twice", () => {
+  const { config, templates } = buildIndustryConfig("facilities");
+  const data = buildSampleData("facilities", config, templates);
+  const monday = new Date("2026-12-07T09:00:00");
+  const sunday = new Date("2026-12-06T09:00:00");
+  const sched = { ...data.schedules[0], days: [1] };
+  assert.equal(routinesDue([sched], [], sunday).length, 0);
+  assert.equal(routinesDue([{ ...sched, active: false }], [], monday).length, 0);
+  const due = routinesDue([sched], [], monday);
+  assert.equal(due.length, 1);
+  const task = taskFromRoutine(sched, monday, 2001, templates);
+  assert.equal(task.occurrenceDate, "2026-12-07");
+  assert.equal(task.checklist.length, templates.find((t) => t.id === sched.templateId)!.checklist.length);
+  assert.equal(routinesDue([sched], [task], monday).length, 0);
+});
+
+test("worker attendance is read from the rosters, and returned reports are ignored", () => {
+  const rep = (date: string, status: "present" | "late" | "absent", reviewStatus: DailyReport["reviewStatus"] = "approved"): DailyReport => ({
+    id: date, supervisorId: "s", locationId: "l", reportDate: date, workersAssigned: 1, workersPresent: 1,
+    attendance: [{ workerId: "w1", status }], answers: {}, submittedAt: date, source: "mobile", reviewStatus,
+  });
+  const a = workerAttendance("w1", [rep("2026-12-01", "present"), rep("2026-12-02", "late"), rep("2026-12-03", "absent"), rep("2026-12-04", "absent", "returned")]);
+  assert.equal(a.days, 3);
+  assert.equal(Math.round(a.rate!), 67);
+  assert.equal(a.history[0].date, "2026-12-03");
+  assert.equal(workerAttendance("nobody", []).rate, null);
+});
+
+test("site check uses the geofence radius", () => {
+  assert.equal(siteCheck(100, { geofenceRadius: 150 }), "on_site");
+  assert.equal(siteCheck(250, { geofenceRadius: 150 }), "near_site");
+  assert.equal(siteCheck(400, { geofenceRadius: 150 }), "off_site");
+  assert.equal(siteCheck(100), "on_site");
+  assert.equal(siteCheck(undefined), "unknown");
+});

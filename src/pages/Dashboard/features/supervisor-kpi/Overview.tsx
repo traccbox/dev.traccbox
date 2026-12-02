@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { AlertTriangle, ArrowRight, CheckCircle2 } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { periodLabel, ymd } from "@/api/supervisor-kpi/dates";
+import { routinesDue } from "@/api/supervisor-kpi/routines";
 import { planningScore } from "@/api/supervisor-kpi/kpi";
 import { useWorkforce } from "./store";
 import { BASE, Empty, Panel, ScoreBadge, StatTile, cap, lower, useTerms } from "./ui";
@@ -29,6 +30,10 @@ const Overview: React.FC = () => {
     const payPending = w.payroll.filter((p) => p.period === w.period && p.status === "pending");
     const invited = w.supervisors.filter((s) => s.status === "invited");
     const unplanned = openTasks.filter((t) => planningScore(t) < 100);
+    const openIncidents = w.incidents.filter((i) => i.status !== "closed");
+    const seriousIncidents = openIncidents.filter((i) => i.severity === "high" || i.severity === "critical");
+    const routinesPending = routinesDue(w.schedules, w.tasks, now);
+    const offSite = todays.filter((r) => r.source === "mobile" && r.site === "off_site");
 
     const trend = Array.from({ length: 7 }, (_, i) => {
       const d = new Date(now);
@@ -53,7 +58,7 @@ const Overview: React.FC = () => {
         filed: todays.some((r) => r.locationId === l.id),
       }));
 
-    return { activeSups, openTasks, overdue, review, todays, required, missing, assigned, present, toReview, payPending, invited, unplanned, trend, board, byLocation };
+    return { openIncidents, seriousIncidents, routinesPending, offSite, activeSups, openTasks, overdue, review, todays, required, missing, assigned, present, toReview, payPending, invited, unplanned, trend, board, byLocation };
   }, [w, now.getDate()]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (w.supervisors.length === 0) {
@@ -71,6 +76,9 @@ const Overview: React.FC = () => {
   const alerts: { tone: "bad" | "warn"; text: string; to: string }[] = [];
   if (m.overdue.length) alerts.push({ tone: "bad", text: `${m.overdue.length} overdue ${lower(m.overdue.length === 1 ? T.task : T.tasks)}`, to: `${BASE}/tasks?filter=overdue` });
   if (m.missing.length) alerts.push({ tone: "bad", text: `${m.missing.length} ${lower(m.missing.length === 1 ? T.supervisor : T.supervisors)} haven’t filed today’s report`, to: `${BASE}/reports` });
+  if (m.seriousIncidents.length) alerts.push({ tone: "bad", text: `${m.seriousIncidents.length} serious incident${m.seriousIncidents.length > 1 ? "s" : ""} still open`, to: `${BASE}/incidents?status=open` });
+  if (m.offSite.length) alerts.push({ tone: "warn", text: `${m.offSite.length} report${m.offSite.length > 1 ? "s were" : " was"} sent from outside the ${lower(T.location)} today`, to: `${BASE}/reports` });
+  if (m.routinesPending.length) alerts.push({ tone: "warn", text: `${m.routinesPending.length} routine${m.routinesPending.length > 1 ? "s have" : " has"} no ${lower(T.task)} for today yet`, to: `${BASE}/tasks?view=routines` });
   if (m.review.length) alerts.push({ tone: "warn", text: `${m.review.length} ${lower(T.tasks)} waiting for your review`, to: `${BASE}/tasks?filter=review` });
   if (m.toReview.length) alerts.push({ tone: "warn", text: `${m.toReview.length} daily report${m.toReview.length > 1 ? "s" : ""} to review`, to: `${BASE}/reports?filter=submitted` });
   if (m.unplanned.length) alerts.push({ tone: "warn", text: `${m.unplanned.length} open ${lower(T.tasks)} are missing planning details (team, schedule or description)`, to: `${BASE}/tasks` });
@@ -81,9 +89,10 @@ const Overview: React.FC = () => {
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <StatTile label={`Active ${lower(T.supervisors)}`} value={m.activeSups.length} hint={`${w.workers.filter((x) => x.status === "active").length} ${lower(T.workers)} in teams`} to={`${BASE}/supervisors`} />
         <StatTile label={`Open ${lower(T.tasks)}`} value={m.openTasks.length} hint={`${m.review.length} awaiting review`} to={`${BASE}/tasks`} />
+        <StatTile label="Open incidents" value={m.openIncidents.length} tone={m.seriousIncidents.length ? "bad" : m.openIncidents.length ? "warn" : "good"} hint={m.seriousIncidents.length ? `${m.seriousIncidents.length} serious` : "None serious"} to={`${BASE}/incidents?status=open`} />
         <StatTile label="Overdue" value={m.overdue.length} tone={m.overdue.length ? "bad" : "good"} hint={m.overdue.length ? "Needs attention" : "All on schedule"} to={`${BASE}/tasks?filter=overdue`} />
         <StatTile
           label="Attendance today"

@@ -1,13 +1,18 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, Inbox } from "lucide-react";
-import type { PaymentStatus, ReportReviewStatus, SupervisorStatus, TaskPriority, TaskStatus } from "@/api/supervisor-kpi/types";
+import { MapPin } from "lucide-react";
+import { SITE_LABEL } from "@/api/supervisor-kpi/site";
+import type { AttendanceStatus, IncidentSeverity, IncidentStatus, PaymentStatus, ReportReviewStatus, SiteCheck, SupervisorStatus, TaskPriority, TaskStatus } from "@/api/supervisor-kpi/types";
 import { useWorkforce } from "./store";
 
 export const BASE = "/dashboard/workforce-supervisor";
 
 export const inputCls =
   "h-9 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-100 disabled:bg-gray-50 disabled:text-gray-400";
+/** For dropdowns that sit in a filter row: sized to their content, not the full width. */
+export const selectCls =
+  "h-9 rounded-lg border border-gray-200 bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-100";
 export const areaCls =
   "w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-100";
 export const btnPrimary =
@@ -214,7 +219,45 @@ export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export const lower = (s: string) => s.toLowerCase();
 
 export const PeriodPicker: React.FC<{ value: string; onChange: (p: string) => void }> = ({ value, onChange }) => (
-  <input type="month" value={value} onChange={(e) => e.target.value && onChange(e.target.value)} className={`${inputCls} w-auto`} />
+  <input type="month" value={value} onChange={(e) => e.target.value && onChange(e.target.value)} className={selectCls} />
 );
 
 export const WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** Where an update was sent from, compared with the location's geofence. */
+export const SiteBadge: React.FC<{ site?: SiteCheck; distanceM?: number }> = ({ site = "unknown", distanceM }) => {
+  const tone = { on_site: "green", near_site: "amber", off_site: "red", unknown: "gray" }[site] as keyof typeof TONES;
+  return (
+    <span title={distanceM !== undefined ? `${distanceM} m from the ${site === "off_site" ? "site" : "centre of the site"}` : undefined}>
+      <Pill tone={tone}><MapPin className="mr-1 h-3 w-3" />{SITE_LABEL[site]}{distanceM !== undefined && site !== "on_site" ? ` · ${distanceM} m` : ""}</Pill>
+    </span>
+  );
+};
+
+export const SEVERITY: Record<IncidentSeverity, { label: string; tone: keyof typeof TONES }> = {
+  low: { label: "Low", tone: "gray" },
+  medium: { label: "Medium", tone: "amber" },
+  high: { label: "High", tone: "red" },
+  critical: { label: "Critical", tone: "red" },
+};
+export const SeverityPill = ({ severity }: { severity: IncidentSeverity }) => (
+  <Pill tone={SEVERITY[severity].tone}>{severity === "critical" ? "● " : ""}{SEVERITY[severity].label}</Pill>
+);
+
+export const INCIDENT_STATUS: Record<IncidentStatus, { label: string; tone: keyof typeof TONES }> = {
+  open: { label: "Open", tone: "amber" },
+  investigating: { label: "Being looked at", tone: "blue" },
+  closed: { label: "Closed", tone: "green" },
+};
+export const IncidentStatusPill = ({ status }: { status: IncidentStatus }) => (
+  <Pill tone={INCIDENT_STATUS[status].tone}>{INCIDENT_STATUS[status].label}</Pill>
+);
+
+export const ATTENDANCE: Record<AttendanceStatus, { label: string; tone: keyof typeof TONES }> = {
+  present: { label: "Present", tone: "green" },
+  late: { label: "Late", tone: "amber" },
+  absent: { label: "Absent", tone: "red" },
+};
+export const AttendancePill = ({ status }: { status: AttendanceStatus }) => (
+  <Pill tone={ATTENDANCE[status].tone}>{ATTENDANCE[status].label}</Pill>
+);

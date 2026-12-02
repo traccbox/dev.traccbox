@@ -1,12 +1,12 @@
 import React, { useState } from "react";
-import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, Trash2, X } from "lucide-react";
 import { enabledWeightTotal, normalizeWeights } from "@/api/supervisor-kpi/kpi";
 import { uid } from "@/api/supervisor-kpi/presets";
 import type { KpiMetricConfig, ReportAnswer, ReportField, ReportFieldType } from "@/api/supervisor-kpi/types";
 import { useWorkforce } from "./store";
 import { useConfirm } from "./Confirm";
 import { FieldInput } from "./ReportForm";
-import { Field, Panel, Pill, Toggle, WEEKDAY_NAMES, btnGhost, btnPrimary, inputCls, lower, useTerms } from "./ui";
+import { Field, Panel, Pill, Toggle, WEEKDAY_NAMES, btnGhost, btnPrimary, inputCls, lower, useTerms, selectCls } from "./ui";
 
 const FIELD_TYPES: [ReportFieldType, string][] = [
   ["text", "Short text"], ["longtext", "Long text"], ["number", "Number"], ["yesno", "Yes / No"],
@@ -106,7 +106,7 @@ export const ScorecardBuilder: React.FC = () => {
   const confirm = useConfirm();
   const metrics = config.kpi;
   const total = enabledWeightTotal(metrics);
-  const linkable = config.report.fields.filter((f) => (f.type === "rating" || f.type === "yesno") && !metrics.some((m) => m.fieldId === f.id));
+  const linkable = config.report.fields.filter((f) => (f.type === "rating" || f.type === "yesno" || f.type === "number") && !metrics.some((m) => m.fieldId === f.id));
   const [label, setLabel] = useState("");
   const [kind, setKind] = useState<"manual" | string>("manual");
   const setMetrics = (fn: (m: KpiMetricConfig[]) => KpiMetricConfig[]) => updateConfig((c) => ({ ...c, kpi: fn(c.kpi) }));
@@ -119,7 +119,7 @@ export const ScorecardBuilder: React.FC = () => {
     } else {
       const f = config.report.fields.find((x) => x.id === kind);
       if (!f) return;
-      setMetrics((ms) => [...ms, { id: uid("kpi"), label: label.trim() || f.label, description: `Taken from the “${f.label}” question on the daily report.`, weight: 0, enabled: true, source: "report_field", fieldId: f.id }]);
+      setMetrics((ms) => [...ms, { id: uid("kpi"), label: label.trim() || f.label, description: `Taken from the “${f.label}” question on the daily report.`, weight: 0, enabled: true, source: "report_field", fieldId: f.id, ...(f.type === "number" ? { direction: "lower" as const, target: 0 } : {}) }]);
     }
     setLabel(""); setKind("manual");
   };
@@ -144,6 +144,17 @@ export const ScorecardBuilder: React.FC = () => {
                   {m.source === "manual" && <Pill tone="purple">Manager score</Pill>}
                 </div>
                 <p className="text-xs text-gray-500">{m.description}</p>
+                {m.source === "report_field" && config.report.fields.find((f) => f.id === m.fieldId)?.type === "number" && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-gray-600">
+                    <select className={selectCls} value={m.direction ?? "higher"} onChange={(e) => patch(m.id, { direction: e.target.value as "higher" | "lower" })}>
+                      <option value="higher">Higher is better (e.g. sales)</option>
+                      <option value="lower">Lower is better (e.g. defects)</option>
+                    </select>
+                    <span>{(m.direction ?? "higher") === "lower" ? "full marks at or below" : "full marks at or above"}</span>
+                    <input type="number" min={0} className={`${inputCls} w-24`} value={m.target ?? 0} onChange={(e) => patch(m.id, { target: Math.max(0, Number(e.target.value)) })} />
+                    <span className="text-gray-400">per report</span>
+                  </div>
+                )}
               </div>
               <div className="relative"><input type="number" min={0} max={100} disabled={!m.enabled} className={`${inputCls} pr-6`} value={m.weight} onChange={(e) => patch(m.id, { weight: Math.max(0, Math.min(100, Number(e.target.value))) })} /><span className="pointer-events-none absolute right-2.5 top-2 text-xs text-gray-400">%</span></div>
               {m.source !== "system" ? <button className={btnGhost} onClick={async () => (await confirm({ title: `Delete the metric “${m.label}”?`, message: "It stops counting toward scores. Rebalance the remaining weights afterwards.", confirmLabel: "Delete metric", tone: "danger" })) && setMetrics((ms) => ms.filter((x) => x.id !== m.id))}><Trash2 className="h-4 w-4 text-red-500" /></button> : <span />}
@@ -165,5 +176,33 @@ export const ScorecardBuilder: React.FC = () => {
         </div>
       </Panel>
     </div>
+  );
+};
+
+export const IncidentTypesEditor: React.FC = () => {
+  const { config, updateConfig } = useWorkforce();
+  const [name, setName] = useState("");
+  const types = config.incidentTypes;
+  const add = () => {
+    const n = name.trim();
+    if (!n || types.some((t) => t.toLowerCase() === n.toLowerCase())) return;
+    updateConfig((c) => ({ ...c, incidentTypes: [...c.incidentTypes, n] }));
+    setName("");
+  };
+  return (
+    <Panel title="Incident types" subtitle="What your supervisors can log in the mobile app: safety, failed deliveries, patient falls and so on.">
+      <div className="mb-3 flex flex-wrap gap-2">
+        {types.map((t) => (
+          <span key={t} className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-3 py-1 text-xs">{t}
+            <button aria-label={`Remove ${t}`} onClick={() => updateConfig((c) => ({ ...c, incidentTypes: c.incidentTypes.filter((x) => x !== t) }))}><X className="h-3 w-3 text-gray-400" /></button>
+          </span>
+        ))}
+        {types.length === 0 && <span className="text-xs text-gray-400">No types yet.</span>}
+      </div>
+      <div className="flex gap-2">
+        <input className={`${inputCls} max-w-xs`} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} placeholder="e.g. Equipment fault" />
+        <button className={btnGhost} disabled={!name.trim()} onClick={add}><Plus className="h-4 w-4" /> Add</button>
+      </div>
+    </Panel>
   );
 };

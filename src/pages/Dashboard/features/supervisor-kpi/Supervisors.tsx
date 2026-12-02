@@ -5,7 +5,7 @@ import { periodLabel } from "@/api/supervisor-kpi/dates";
 import type { SupervisorStatus } from "@/api/supervisor-kpi/types";
 import { useWorkforce } from "./store";
 import SupervisorSheet from "./SupervisorSheet";
-import { Avatar, BASE, Empty, Panel, PeriodPicker, ScoreBadge, SupervisorStatusPill, btnPrimary, cap, inputCls, lower, useTerms } from "./ui";
+import { Avatar, BASE, Empty, Panel, PeriodPicker, ScoreBadge, SupervisorStatusPill, btnPrimary, cap, inputCls, lower, useTerms, selectCls } from "./ui";
 
 const Supervisors: React.FC = () => {
   const w = useWorkforce();
@@ -46,7 +46,7 @@ const Supervisors: React.FC = () => {
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
             <input className={`${inputCls} pl-9`} placeholder="Search name, phone or code" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
-          <select className={`${inputCls} w-auto`} value={status} onChange={(e) => setStatus(e.target.value as typeof status)}>
+          <select className={selectCls} value={status} onChange={(e) => setStatus(e.target.value as typeof status)}>
             <option value="all">All statuses</option>
             <option value="active">Active</option>
             <option value="invited">Invite pending</option>

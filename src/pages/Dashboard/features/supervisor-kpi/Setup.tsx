@@ -11,7 +11,7 @@ import { useLocationOptions } from "./useWorkAreas";
 import LocationPicker from "./LocationPicker";
 import CreateWorkArea from "./CreateWorkArea";
 import { CURRENCIES } from "./Onboarding";
-import { ReportBuilder, ScorecardBuilder } from "./SetupBuilders";
+import { IncidentTypesEditor, ReportBuilder, ScorecardBuilder } from "./SetupBuilders";
 import { BASE, Empty, Field, Panel, Pill, Toggle, areaCls, btnDanger, btnGhost, btnPrimary, cap, inputCls, lower, useTerms } from "./ui";
 
 const TABS = [
@@ -34,7 +34,7 @@ const Setup: React.FC = () => {
       {tab === "business" && <Business />}
       {tab === "locations" && <Locations />}
       {tab === "types" && <TaskTypes />}
-      {tab === "report" && <ReportBuilder />}
+      {tab === "report" && <><ReportBuilder /><div className="mt-5"><IncidentTypesEditor /></div></>}
       {tab === "scorecard" && <ScorecardBuilder />}
       {tab === "pay" && <PayAccess />}
       {tab === "data" && <DataTab />}
@@ -199,9 +199,10 @@ const TaskTypes: React.FC = () => {
           <Field label="Unit" required><input list="wf-setup-units" className={inputCls} value={edit.unit ?? ""} onChange={(e) => setEdit({ ...edit, unit: e.target.value })} /><datalist id="wf-setup-units">{config.units.map((u) => <option key={u} value={u} />)}</datalist></Field>
           <Field label="Default target"><input type="number" min={0} className={inputCls} value={edit.target ?? ""} onChange={(e) => setEdit({ ...edit, target: e.target.value })} /></Field>
           <Field label="Checklist (one per line)" className="sm:col-span-2"><textarea rows={3} className={areaCls} value={edit.checklistText ?? ""} onChange={(e) => setEdit({ ...edit, checklistText: e.target.value })} /></Field>
+          <Field label="Checklist is called" hint="e.g. Patrol checkpoints"><input className={inputCls} value={edit.checklistLabel ?? ""} onChange={(e) => setEdit({ ...edit, checklistLabel: e.target.value })} /></Field>
           <div className="space-y-2"><Toggle checked={!!edit.requiresReview} onChange={(v) => setEdit({ ...edit, requiresReview: v })} label="Needs review" /><Toggle checked={!!edit.requiresEvidence} onChange={(v) => setEdit({ ...edit, requiresEvidence: v })} label="Needs photo evidence" /></div>
           <div className="flex gap-2 sm:col-span-3">
-            <button className={btnPrimary} disabled={!edit.name?.trim() || !edit.unit?.trim()} onClick={() => { saveTemplate({ id: edit.id, name: edit.name!.trim(), unit: edit.unit!.trim(), defaultTarget: Number(edit.target) > 0 ? Number(edit.target) : undefined, requiresReview: !!edit.requiresReview, requiresEvidence: !!edit.requiresEvidence, checklist: (edit.checklistText ?? "").split("\n").map((x) => x.trim()).filter(Boolean) }); setEdit(null); }}>Save</button>
+            <button className={btnPrimary} disabled={!edit.name?.trim() || !edit.unit?.trim()} onClick={() => { saveTemplate({ id: edit.id, name: edit.name!.trim(), unit: edit.unit!.trim(), defaultTarget: Number(edit.target) > 0 ? Number(edit.target) : undefined, requiresReview: !!edit.requiresReview, requiresEvidence: !!edit.requiresEvidence, checklist: (edit.checklistText ?? "").split("\n").map((x) => x.trim()).filter(Boolean), checklistLabel: edit.checklistLabel?.trim() || undefined }); setEdit(null); }}>Save</button>
             <button className={btnGhost} onClick={() => setEdit(null)}>Cancel</button>
           </div>
         </div>
