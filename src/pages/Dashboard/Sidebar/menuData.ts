@@ -76,6 +76,19 @@ export const sidebarMenus: SidebarMenuConfig[] = [
       },
     ],
   },
+  {
+    label: "Rider & Driver Commission",
+    icon: "Coins",
+    submenus: [
+      { label: "Overview", to: "/dashboard/commission", permission: ["commission_management", "view_commission"] },
+      { label: "Performance", to: "/dashboard/commission/riders", permission: ["commission_management", "view_commission"] },
+      { label: "Route Violations", to: "/dashboard/commission/violations", permission: ["commission_management", "view_commission"] },
+      { label: "Payments & Statements", to: "/dashboard/commission/payments", permission: ["commission_management", "view_commission"] },
+      { label: "Pay Policies", to: "/dashboard/commission/policies", permission: ["commission_management", "view_commission"] },
+      { label: "Rider App Preview", to: "/dashboard/commission/rider-app", permission: ["commission_management", "view_commission"] },
+      { label: "Audit Log", to: "/dashboard/commission/audit", permission: ["commission_management", "view_commission"] },
+    ],
+  },
   // ─────────────────────────────────────────────────────────────────────────
 
   {

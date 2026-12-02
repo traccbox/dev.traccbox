@@ -43,6 +43,7 @@ import TrialConfiguration from "./pages/Dashboard/features/subscription/TrialCon
 import CallHistory from "./pages/Dashboard/features/communication/CallHistory";
 
 import PayoutFeature from "./pages/Dashboard/features/payout";
+import CommissionFeature from "./pages/Dashboard/features/commission";
 import DashboardIndexRedirect from "@/components/auth/DashboardIndexRedirect";
 import WorkforceSupervisor from "./pages/Dashboard/features/supervisor-kpi/WorkforceSupervisor";
 
@@ -91,6 +92,7 @@ const App = () => (
             <Route element={<ProtectedRoute />}>
               <Route path="/dashboard" element={<Dashboard />}>
                 <Route index element={<DashboardIndexRedirect />} />
+                <Route path="commission/*" element={gate("commission_management", "view_commission", <CommissionFeature />)} />
                 <Route path="payout/*" element={gate("work_area_management", "view_work_areas", <PayoutFeature />)} />
                 <Route path="settings/general" element={gate("user_role_management", "view_users", <GeneralSettings />)} />
                 <Route path="settings/roles" element={<UserRolesLayout />}>

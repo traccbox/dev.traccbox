@@ -1,0 +1,267 @@
+TRACCBOX | SOFTWARE REQUIREMENTS SPECIFICATION
+TRACCBOX
+SOFTWARE REQUIREMENTS\nSPECIFICATION
+
+Rider & Driver Performance-Based Commission, Bonus and Real-Time Payment Monitoring
+Document Type: Software Development Requirements\nProduct: TraccBOX Workforce & Fleet Management Platform\nTarget Users: Riders, Drivers, Supervisors, Administrators and Finance Managers\nVersion: 1.0 | Date: 30 October 2026
+
+
+
+1. PROJECT OVERVIEW
+   1.1 Introduction
+   This document outlines the functional and technical requirements for developing a performance-based commission and bonus management system for riders and drivers within the TraccBOX platform.
+   The system will automatically calculate rider and driver earnings based on task completion, additional tasks completed, route compliance and execution time. Riders and drivers will see earnings accumulating in real time in their mobile applications, while administrators monitor performance, commission, route violations and payment obligations through the web-based admin dashboard.
+   1.2 Project Objectives
+1. Establish a standardized bonus structure for all riders and drivers.
+1. Introduce a performance-based commission model.
+1. Automatically calculate commissions based on four defined KPIs.
+1. Display accumulated commission in real time in the rider/driver application.
+1. Integrate GPS tracking and route compliance into commission calculations.
+1. Detect and report route violations in real time.
+1. Generate automated daily, weekly and monthly earnings statements.
+1. Provide administrators with visibility into workforce performance and payment obligations.
+1. Minimize manual payment calculations and supervisor manipulation.
+1. PAYMENT STRUCTURE
+   2.1 Standard Bonus
+   Every rider or driver must have a predefined standard bonus configured by the administrator. The bonus may be configured by rider/driver category, vehicle type, client or organization, work location, payment cycle and performance eligibility requirements.
+   Category
+   Illustrative Standard Bonus
+   Motorcycle rider
+   ₦5,000
+   Delivery van driver
+   ₦10,000
+   Truck driver
+   ₦15,000
+
+These amounts are examples only. Administrators must be able to create, modify and assign bonus structures. The bonus must have configurable eligibility conditions and should only become payable when those conditions are satisfied.
+2.2 Performance-Based Commission
+The system must calculate commission using the following four performance indicators:
+KPI
+Weight
+Originally assigned task completion
+40%
+Additional tasks completed
+30%
+Route compliance
+20%
+Execution time
+10%
+TOTAL
+100%
+
+2.3 Base Payment
+Where applicable, the platform must support a separately agreed daily wage, salary or contractual base payment. Base payment must remain distinct from the standard bonus and performance commission. 3. KPI CALCULATION ENGINE
+3.1 Assigned Task Completion – 40%
+Measures the percentage of originally assigned tasks successfully completed.
+Formula: Assigned Task Score = (Verified Original Tasks Completed ÷ Eligible Original Tasks Assigned) × 40.
+Example: 10 original tasks assigned; 8 verified completed; completion rate 80%; KPI contribution 32 points out of 40.
+Only verified completed tasks qualify. Approved cancellations, duplicate assignments and tasks formally reassigned by management must be handled through configurable exclusion rules.
+3.2 Additional Tasks Completed – 30%
+Measures the rider’s ability to complete additional tasks beyond the original allocation.
+Formula: Additional Task Score = (Verified Additional Tasks Completed ÷ Eligible Additional Tasks Assigned) × 30.
+Example: 10 additional tasks assigned; 6 completed; completion rate 60%; KPI contribution 18 points out of 30.
+The system must separately identify original task allocation, additional task allocation, completed additional tasks, rejected additional tasks and pending additional tasks. Additional tasks must not be counted twice.
+3.3 Route Compliance – 20%
+Measures adherence to the approved route by comparing the planned route with actual GPS movement history.
+Formula: Route Compliance Score = (Compliant Monitored Distance ÷ Eligible Monitored Distance) × 20.
+Example: 20 km eligible monitored distance; 19 km compliant distance; route compliance 95%; KPI contribution 19 points out of 20.
+The system must support approved route corridors, configurable deviation tolerance, authorized alternative routes, GPS location history, unauthorized stops, unauthorized destination changes, route deviation duration and violation reporting. GPS inaccuracies and management-approved route changes must not automatically penalize riders.
+3.4 Execution Time – 10%
+Measures the rider’s ability to complete tasks within the approved execution time.
+Formula: Execution Time Score = (Eligible Tasks Completed Within Approved Time ÷ Eligible Completed Tasks) × 10.
+Example: 10 eligible completed tasks; 9 completed within expected time; on-time rate 90%; KPI contribution 9 points out of 10.
+Record task assignment, acceptance, commencement, expected completion and actual completion timestamps, plus total execution duration. Customer waiting, approved breaks, traffic incidents and other authorized delays must be handled through configurable exceptions. 4. COMMISSION CALCULATION
+4.1 Commission Pool
+The administrator must configure a maximum commission pool for each rider or driver. Example total pool: ₦10,000.
+KPI
+Weight
+Maximum Commission
+Assigned task completion
+40%
+₦4,000
+Additional tasks
+30%
+₦3,000
+Route compliance
+20%
+₦2,000
+Execution time
+10%
+₦1,000
+TOTAL
+100%
+₦10,000
+
+4.2 Commission Formula
+Earned Commission for each KPI = Maximum KPI Commission × KPI Achievement Rate.
+Total Commission = Sum of earned commission across all four KPI components.
+KPI
+Achievement
+Commission Earned
+Assigned task completion
+80%
+₦3,200
+Additional tasks
+60%
+₦1,800
+Route compliance
+95%
+₦1,900
+Execution time
+90%
+₦900
+TOTAL
+
+₦7,800
+
+4.3 Total Earnings Formula
+Total Earned Performance Amount = Eligible Standard Bonus + Earned Commission.
+Total Payable = Base Payment + Eligible Standard Bonus + Earned Commission + Other Approved Earnings.
+Any deductions must be separately itemized, authorized and consistent with applicable contractual and legal requirements. 5. REAL-TIME EARNINGS ON RIDER/DRIVER APPLICATION
+5.1 Earnings Dashboard
+Add a dedicated “MY EARNINGS” section to the rider and driver mobile application. It must display:
+• Current standard bonus opportunity.
+• Total commission pool.
+• Commission earned so far.
+• Assigned task completion score.
+• Additional task completion score.
+• Route compliance score.
+• Execution time score.
+• Total accumulated earnings.
+• Pending payment.
+• Payment history.
+5.2 Real-Time Updates
+The application must automatically update earnings whenever a qualifying event occurs, including verified original task completion, verified additional task completion, route compliance recalculation and task completion within approved time. Updated amounts must appear without requiring logout or manual refresh.
+5.3 Earnings Notifications
+• Task completion commission credited.
+• Additional task commission credited.
+• KPI score updated.
+• Standard bonus eligibility achieved.
+• Route violation detected.
+• Commission adjustment recorded.
+• Daily earnings summary generated.
+• Payment approved.
+• Payment completed. 6. REAL-TIME ROUTE VIOLATION MONITORING
+6.1 Route Monitoring
+Create a dedicated Route Compliance and Violation Centre in the TraccBOX admin dashboard. During active tasks, monitor rider/driver GPS positions subject to device permissions and background tracking capabilities. Compare assigned route, actual GPS route, approved destination, current location, distance travelled and estimated journey duration.
+6.2 Violation Categories
+Violation
+System Action
+Route deviation
+Generate warning
+Unauthorized destination
+Generate critical alert
+Excessive unauthorized stop
+Notify supervisor
+Task abandonment
+Generate critical alert
+GPS tracking interruption
+Generate tracking alert
+Excessive journey duration
+Generate delay alert
+Suspicious GPS movement
+Flag for investigation
+
+6.3 Route Deviation Rules
+Administrators must configure permitted deviation distance, maximum unauthorized stop duration, GPS update frequency, alert severity, escalation time and approved alternative routes.
+Example starting configuration: GPS update interval 10–30 seconds, network dependent; permitted deviation corridor 100–200 metres; sustained deviation threshold 60 seconds. These values must be configurable rather than hardcoded.
+6.4 Violation Alerts
+For each violation, display rider/driver name and ID, task ID, vehicle registration, current location, approved route, actual route, violation category, timestamp, duration, deviation distance, alert severity, assigned supervisor and investigation status.
+6.5 Violation Management
+Administrators must be able to view active and historical violations, assign cases to supervisors, record explanations, approve legitimate exceptions, resolve or escalate cases and review the complete audit history.
+A detected violation must not automatically result in commission forfeiture. Only reviewed and confirmed cases may affect eligible incentive calculations under the approved compensation policy. 7. ADMIN DASHBOARD REQUIREMENTS
+7.1 Main Dashboard Indicators
+• Total active riders and drivers.
+• Total tasks assigned and completed.
+• Additional tasks completed.
+• Overall task completion rate.
+• Average route compliance.
+• Average execution time.
+• Total commission accumulated.
+• Total standard bonus liability.
+• Total pending and approved payments.
+• Active route violations.
+7.2 Rider/Driver Performance Ranking
+Rank riders and drivers by KPI score. Provide filters for individual rider/driver, team, supervisor, location, vehicle category, client, date range and performance score.
+7.3 Individual Performance Profile
+Each profile must contain personal and employment information, assigned and completed tasks, additional tasks, task rejection history, execution time records, route compliance history, violation records, KPI breakdown, commission history, standard bonus history and payment history. 8. PAYMENT MANAGEMENT
+8.1 Payment Cycle
+Support daily, weekly and monthly settlement, configurable by the administrator.
+8.2 Payment Status
+Each payment must support the following statuses: Accumulating; Awaiting verification; Pending approval; Approved; Processing; Paid; Failed; and Reversed.
+8.3 Payment Slip Generation
+Automatically generate a payment statement containing rider/driver name, employee ID, payment period, base payment, standard bonus, commission earned, additional approved earnings, approved adjustments, total payable, payment status and transaction reference. Riders and drivers must be able to view and download statements.
+8.4 Payment Approval
+Support role-based approval. Supervisors may review performance but must not independently alter approved commission records. Finance administrators must review, approve and reconcile payments. All adjustments must generate an audit record. 9. ADMIN CONFIGURATION SETTINGS
+Configuration
+Required Function
+Standard bonus
+Set bonus amount
+Bonus eligibility
+Define qualification conditions
+Commission pool
+Set maximum commission
+KPI weighting
+Configure four KPI percentages
+Task commission
+Configure task-based incentive if applicable
+Vehicle category
+Assign different payment structures
+Route tolerance
+Set approved deviation limits
+Stop duration
+Configure unauthorized stop threshold
+Execution deadline
+Set expected completion time
+Payment cycle
+Daily, weekly or monthly
+Approval workflow
+Configure authorized approvers
+
+The four KPI weights must default to 40%, 30%, 20% and 10%, respectively. Their combined value must always equal 100%. 10. FRAUD PREVENTION AND AUDIT CONTROLS 10. Every task must have a unique identification number. 11. Only verified completed tasks qualify for commission. 12. GPS records must be linked to the relevant task. 13. Task completion must include configured evidence such as OTP, photograph, signature or QR confirmation. 14. Server timestamps must be used for critical events. 15. Supervisors must not be able to delete historical GPS records. 16. Commission calculations must be traceable. 17. Changes to payment amounts must require authorization. 18. GPS interruptions must be logged. 19. Suspected location spoofing must be flagged. 20. Paid transactions must be protected against unauthorized modification. 21. All manual adjustments must retain the original amount, new amount, reason, administrator and timestamp. 11. TECHNICAL DEVELOPMENT REQUIREMENTS
+11.1 Backend
+The backend must support task event processing, automatic KPI calculation, commission calculation, bonus eligibility, GPS location processing, route deviation detection, real-time alert generation, payment ledger management, payment approval workflows and audit logging.
+11.2 Frontend
+Rider/Driver Application: My Earnings, KPI performance breakdown, live commission updates, standard bonus progress, task history, route violation notifications, payment history and downloadable payment slips.
+Admin Web Dashboard: Commission management, bonus configuration, performance analytics, live route monitoring, violation centre, payment approval, payment reports and individual rider/driver profiles.
+11.3 Real-Time Communication
+Use WebSocket, Server-Sent Events or an equivalent real-time communication mechanism to update rider/driver earnings, task status, GPS position, route violation alerts, KPI performance and payment status. Retain event records so temporary network disconnections do not cause lost commission transactions or missing operational records.
+11.4 Database Requirements
+Create appropriate database structures for riders and drivers, payment policies, standard bonuses, commission pools, KPI configurations, tasks, additional task allocations, task events, GPS location history, approved routes, route violations, commission transactions, payment statements, payment approvals and audit logs.
+Commission transactions must be idempotent to prevent duplicate credits when task completion events are received more than once. 12. ACCEPTANCE TESTING
+Task and KPI Engine
+☐ Original task completion is calculated automatically.
+☐ Additional tasks are separately calculated.
+☐ Route compliance is calculated using GPS records.
+☐ Execution time is calculated automatically.
+☐ All four KPI weights total 100%.
+☐ Unverified tasks do not earn commission.
+Rider/Driver Application
+☐ Standard bonus is visible.
+☐ Commission pool is visible.
+☐ Earnings update automatically.
+☐ KPI breakdown is visible.
+☐ Payment history is accessible.
+☐ Payment slips can be downloaded.
+☐ Notifications are delivered for qualifying events.
+Admin Dashboard
+☐ Individual performance is visible.
+☐ Overall commission liability is visible.
+☐ Standard bonus liability is visible.
+☐ Live GPS monitoring works.
+☐ Route deviation triggers alerts.
+☐ Violation history is accessible.
+☐ Supervisors can investigate violations.
+☐ Administrators can approve payments.
+☐ All payment changes are audited.
+Payment Integrity
+☐ Duplicate task events do not generate duplicate commission.
+☐ Network interruptions do not lose earned transactions.
+☐ Commission calculations can be reconciled.
+☐ Paid transactions cannot be silently modified.
+☐ Payment status is synchronized across the platform. 13. DEVELOPMENT DELIVERABLES 22. Backend commission calculation engine. 23. Standard bonus configuration module. 24. KPI performance calculation engine. 25. Rider/driver My Earnings interface. 26. Real-time earnings notification system. 27. GPS route compliance engine. 28. Real-time route violation detection. 29. Admin commission and performance dashboard. 30. Payment approval and settlement module. 31. Daily, weekly and monthly payment statements. 32. Audit trail and fraud prevention controls. 33. API documentation and testing report. 14. FINAL PRODUCT EXPECTATION
+The completed TraccBOX module should provide a unified performance and payment management system where every rider and driver has a predefined standard bonus opportunity and configurable commission pool; commission is calculated using the 40%, 30%, 20% and 10% KPI structure; earnings are displayed and updated in real time; GPS route compliance contributes to performance measurement; route violations are detected and displayed on the admin dashboard; management monitors individual and team performance; finance reviews and approves verified earnings; and riders and drivers independently view earnings and payment history.
+PRODUCT VISION
+TraccBOX should move beyond workforce tracking to become a performance-driven workforce and fleet management platform that connects task allocation, execution, route discipline, productivity measurement and transparent compensation.
+Every task must be measurable. Every performance score must be traceable. Every commission must be verifiable. Every payment must be accountable.
+Confidential – For TraccBOX Product & Engineering Team
