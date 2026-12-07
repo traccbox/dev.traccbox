@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { TripRoutePoint, TripStop } from "@/api/travels/types";
+import { escapeHtml } from "@/utils/safe";
 
 interface Props {
   route: TripRoutePoint[];
@@ -17,7 +18,7 @@ const NO_STOPS: TripStop[] = []; // stable ref so the layer effect doesn't re-ru
 const icon = (color: string, label: string) =>
   L.divIcon({
     className: "",
-    html: `<div style="background:${color};color:#fff;font-size:10px;font-weight:600;padding:3px 6px;border-radius:9999px;box-shadow:0 2px 6px rgba(0,0,0,.25);white-space:nowrap">${label}</div>`,
+    html: `<div style="background:${color};color:#fff;font-size:10px;font-weight:600;padding:3px 6px;border-radius:9999px;box-shadow:0 2px 6px rgba(0,0,0,.25);white-space:nowrap">${escapeHtml(label)}</div>`,
     iconSize: [1, 1],
   });
 
@@ -72,7 +73,7 @@ const RouteMap: React.FC<Props> = ({
           fillOpacity: 1,
         })
           .bindTooltip(
-            `${p.time} • ${p.speed_kmh ?? 0} km/h • ±${Math.round(p.accuracy_m ?? 0)} m`,
+            escapeHtml(`${p.time} • ${p.speed_kmh ?? 0} km/h • ±${Math.round(p.accuracy_m ?? 0)} m`),
           )
           .addTo(layer);
     });
@@ -85,8 +86,10 @@ const RouteMap: React.FC<Props> = ({
       }).addTo(layer);
     });
 
-    map.fitBounds(L.latLngBounds(latlngs).pad(0.2));
-    setTimeout(() => map.invalidateSize(), 120);
+    map.fitBounds(L.latLngBounds(latlngs).pad(0.2), { animate: false });
+    // The page may be gone before this fires; resizing a removed map throws.
+    const timer = setTimeout(() => { if (mapRef.current === map) map.invalidateSize(); }, 120);
+    return () => clearTimeout(timer);
   }, [route, stops]);
 
   useEffect(() => {

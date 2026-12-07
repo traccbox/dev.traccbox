@@ -1,3 +1,5 @@
+import { allPages } from "@/utils/allPages";
+import { toast } from "sonner";
 import React, { useState } from "react";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import {
@@ -153,14 +155,12 @@ const PerformanceLogs: React.FC = () => {
   const handleExport = async (format: "csv" | "pdf") => {
     setExporting(format);
     try {
-      const res = await getPerformanceLogs({
-        ...listParams,
-        page: 1,
-        per_page: EXPORT_LIMIT,
-      });
-      downloadPerformanceReport(res.data, format);
+      const { rows, truncated } = await allPages((p) => getPerformanceLogs({ ...listParams, page: p, per_page: EXPORT_LIMIT }));
+      if (truncated) toast.warning("Only the first 5,000 records were exported. Narrow the dates for the rest.");
+      downloadPerformanceReport(rows, format);
     } catch (err) {
       console.error("Performance logs export failed:", err);
+      toast.error("The export failed. Please try again.");
     } finally {
       setExporting(null);
     }

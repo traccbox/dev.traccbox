@@ -4,11 +4,13 @@ import { formatDistanceToNow } from "date-fns";
 import { getLivePositions } from "@/api/travels/apiTravels";
 import { TravelFilterValues } from "@/api/travels/types";
 import { EmptyState } from "@/components/dashboard/States";
+import LiveMap from "./LiveMap";
 
 /** Who is moving right now (GET /travel/live), refreshed every 30s. */
-const LivePositionsCard: React.FC<{ filters: TravelFilterValues }> = ({
-  filters,
-}) => {
+const LivePositionsCard: React.FC<{
+  filters: TravelFilterValues;
+  onSelectEmployee: (e: { id: string; name: string }) => void;
+}> = ({ filters, onSelectEmployee }) => {
   const { branch, team } = filters;
   const { data, isLoading, isError } = useQuery({
     queryKey: ["travel-live", branch, team],
@@ -39,6 +41,10 @@ const LivePositionsCard: React.FC<{ filters: TravelFilterValues }> = ({
       ) : !data || data.length === 0 ? (
         <EmptyState title="Nobody is being tracked right now" />
       ) : (
+        <>
+        <div className="p-4 pb-2">
+          <LiveMap positions={data} onSelect={(p) => onSelectEmployee({ id: p.employee_id, name: p.employee })} />
+        </div>
         <ul className="divide-y divide-gray-50">
           {data.map((p) => (
             <li
@@ -46,7 +52,7 @@ const LivePositionsCard: React.FC<{ filters: TravelFilterValues }> = ({
               className="px-4 py-3 flex items-center justify-between text-xs"
             >
               <div>
-                <p className="font-medium text-gray-900">{p.employee}</p>
+                <button type="button" className="font-medium text-gray-900 hover:text-[#1658E5] hover:underline" onClick={() => onSelectEmployee({ id: p.employee_id, name: p.employee })}>{p.employee}</button>
                 <p className="text-[10px] text-gray-400">
                   {[p.branch, p.team].filter(Boolean).join(" • ") || "—"}
                 </p>
@@ -62,6 +68,7 @@ const LivePositionsCard: React.FC<{ filters: TravelFilterValues }> = ({
             </li>
           ))}
         </ul>
+        </>
       )}
     </div>
   );

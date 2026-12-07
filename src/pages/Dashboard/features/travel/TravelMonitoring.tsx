@@ -26,6 +26,9 @@ import {
 import RouteMap from "./RouteMap";
 import TravelTrendCard from "./TravelTrendCard";
 import LivePositionsCard from "./LivePositionsCard";
+import EmployeeTripsDrawer from "./EmployeeTripsDrawer";
+import { allPages } from "@/utils/allPages";
+import { toast } from "sonner";
 import { exportCSV } from "@/utils/exportData";
 import {
   getTravelFilters,
@@ -44,7 +47,7 @@ import {
 import { useDebounce } from "@/hooks/useDebounce";
 
 const PAGE_SIZE = 8;
-const EXPORT_LIMIT = 100; // API max per_page
+const EXPORT_PAGE = 100; // API max per_page
 
 const selectClass =
   "h-10 rounded-lg border border-gray-200 px-3 text-xs text-gray-700 bg-white";
@@ -100,6 +103,11 @@ const TravelMonitoring: React.FC = () => {
   const [playing, setPlaying] = useState(false);
   const [playIndex, setPlayIndex] = useState(0);
   const [exporting, setExporting] = useState(false);
+  const [history, setHistory] = useState<{ id: string; name: string } | null>(null);
+  const [fromTime, setFromTime] = useState("");
+  const [toTime, setToTime] = useState("");
+  const windowBad = !!fromTime && !!toTime && fromTime >= toTime;
+  const routeWindow = windowBad ? {} : { from: fromTime || undefined, to: toTime || undefined };
 
   // ── Filter options (GET /travel/filters) ──────────────────────────────────
   const { data: filterOptions } = useQuery({
@@ -165,8 +173,8 @@ const TravelMonitoring: React.FC = () => {
     isLoading: isGettingRoute,
     isError: isRouteError,
   } = useQuery({
-    queryKey: ["travel-trip-route", activeTripId],
-    queryFn: () => getTripRoute(activeTripId as string),
+    queryKey: ["travel-trip-route", activeTripId, routeWindow],
+    queryFn: () => getTripRoute(activeTripId as string, routeWindow),
     enabled: Boolean(activeTripId),
   });
   const { data: tripStops } = useQuery({
@@ -175,13 +183,18 @@ const TravelMonitoring: React.FC = () => {
     enabled: Boolean(activeTripId),
   });
   const routePoints = tripRoute?.data?.points ?? [];
-  const detail = tripDetail?.data ?? selected;
+  // Use the detail only when it really is a trip; otherwise the row from the table is better.
+  const detail = tripDetail?.data?.employee ? tripDetail.data : selected;
 
-  // New trip: restart playback
+  // New trip: restart playback and drop the time window
+  useEffect(() => {
+    setFromTime("");
+    setToTime("");
+  }, [activeTripId]);
   useEffect(() => {
     setPlaying(false);
     setPlayIndex(0);
-  }, [activeTripId]);
+  }, [activeTripId, fromTime, toTime]);
 
   // Route playback
   useEffect(() => {
@@ -215,14 +228,12 @@ const TravelMonitoring: React.FC = () => {
   const handleExport = async () => {
     setExporting(true);
     try {
-      const res = await getTravelTrips({
-        ...filters,
-        search: search || undefined,
-        page: 1,
-        per_page: EXPORT_LIMIT,
-      });
+      const { rows: all, truncated } = await allPages<TravelTrip>((p) =>
+        getTravelTrips({ ...filters, search: search || undefined, page: p, per_page: EXPORT_PAGE }),
+      );
+      if (truncated) toast.warning("Only the first 5,000 trips were exported. Narrow the dates for the rest.");
       exportCSV(
-        res.data.map((r) => ({
+        all.map((r) => ({
           Employee: r.employee,
           Date: r.date,
           "Distance (km)": r.distance_km,
@@ -238,6 +249,7 @@ const TravelMonitoring: React.FC = () => {
       );
     } catch (err) {
       console.error("Travel export failed:", err);
+      toast.error("The export failed. Please try again.");
     } finally {
       setExporting(false);
     }
@@ -323,6 +335,10 @@ const TravelMonitoring: React.FC = () => {
         </div>
       )}
 
+      <p className="-mt-3 mb-4 text-[11px] text-gray-500">
+        These totals are for today, this week and this month. The date filters below change the trend chart and the trips list.
+      </p>
+
       {/* Filters */}
       <div className="rounded-2xl bg-white border border-gray-100 shadow-sm p-4 mb-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <input
@@ -407,7 +423,15 @@ const TravelMonitoring: React.FC = () => {
               </p>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1 text-[11px] text-gray-500">
+              From
+              <input type="time" aria-label="Route from time" value={fromTime} onChange={(e) => setFromTime(e.target.value)} disabled={!activeTripId} className="h-9 rounded-lg border border-gray-200 px-2 text-xs" />
+            </label>
+            <label className="flex items-center gap-1 text-[11px] text-gray-500">
+              to
+              <input type="time" aria-label="Route to time" value={toTime} onChange={(e) => setToTime(e.target.value)} disabled={!activeTripId} className={`h-9 rounded-lg border px-2 text-xs ${windowBad ? "border-red-300" : "border-gray-200"}`} />
+            </label>
             <button
               onClick={() => setPlaying((p) => !p)}
               disabled={routePoints.length < 2}
@@ -432,6 +456,7 @@ const TravelMonitoring: React.FC = () => {
           </div>
         </div>
 
+        {windowBad && <p className="mb-2 text-[11px] text-red-600">The “to” time must be later than the “from” time.</p>}
         {activeTripId ? (
           <>
             {isGettingRoute ? (
@@ -441,7 +466,7 @@ const TravelMonitoring: React.FC = () => {
             ) : isRouteError ? (
               <EmptyState title="Failed to load route" />
             ) : routePoints.length === 0 ? (
-              <EmptyState title="No route points for this trip" />
+              <EmptyState title={fromTime || toTime ? "No route points in this time window" : "No route points for this trip"} />
             ) : (
               <RouteMap
                 route={routePoints}
@@ -502,7 +527,21 @@ const TravelMonitoring: React.FC = () => {
         )}
       </div>
 
-      <LivePositionsCard filters={filters} />
+      <LivePositionsCard filters={filters} onSelectEmployee={setHistory} />
+
+      <EmployeeTripsDrawer
+        employee={history}
+        onClose={() => setHistory(null)}
+        onViewTrip={(trip) => {
+          // Show that person's trips in the table and select the one chosen.
+          setFilters((f) => ({ ...f, employee_id: trip.employee_id, start_date: trip.date.slice(0, 10), end_date: trip.date.slice(0, 10) }));
+          setSearchInput("");
+          setPage(1);
+          setSelectedId(trip.id);
+          setHistory(null);
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }}
+      />
 
       {/* Trips table */}
       <div className="rounded-2xl bg-white border border-gray-100 shadow-sm">
@@ -555,9 +594,16 @@ const TravelMonitoring: React.FC = () => {
                       <div className="flex items-center gap-2">
                         <Avatar name={r.employee} photo={r.photo} />
                         <div>
-                          <p className="font-medium text-gray-900">
+                          <button
+                            type="button"
+                            className="font-medium text-gray-900 hover:text-[#1658E5] hover:underline"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setHistory({ id: r.employee_id, name: r.employee });
+                            }}
+                          >
                             {r.employee}
-                          </p>
+                          </button>
                           <p className="text-[10px] text-gray-400">
                             {[r.branch, r.team].filter(Boolean).join(" • ") ||
                               "—"}

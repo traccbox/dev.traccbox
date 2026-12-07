@@ -3,6 +3,7 @@ import {
   PeriodType,
 } from "@/api/performance-logs/types";
 import jsPDF from "jspdf";
+import { csvCell } from "./safe";
 import autoTable from "jspdf-autotable";
 
 export interface PerformanceLogExportItem {
@@ -53,7 +54,7 @@ export function downloadPerformanceReport(
     const csv = [
       headers.join(","),
       ...rows.map((row) =>
-        row.map((value) => `"${String(value).replace(/"/g, '""')}"`).join(","),
+        row.map((value) => csvCell(value)).join(","),
       ),
     ].join("\n");
 
@@ -175,7 +176,7 @@ export function downloadMonthlyWeeklyReport(
       "SUMMARY",
       summaryHeaders.join(","),
       summaryRow
-        .map((value) => `"${String(value).replace(/"/g, '""')}"`)
+        .map((value) => csvCell(value))
         .join(","),
 
       "",
@@ -184,7 +185,7 @@ export function downloadMonthlyWeeklyReport(
       `${periodLabel.toUpperCase()} PERFORMANCE`,
       performanceHeaders.join(","),
       ...performanceRows.map((row) =>
-        row.map((value) => `"${String(value).replace(/"/g, '""')}"`).join(","),
+        row.map((value) => csvCell(value)).join(","),
       ),
 
       "",
@@ -193,7 +194,7 @@ export function downloadMonthlyWeeklyReport(
       "DAILY ATTENDANCE",
       attendanceHeaders.join(","),
       ...attendanceRows.map((row) =>
-        row.map((value) => `"${String(value).replace(/"/g, '""')}"`).join(","),
+        row.map((value) => csvCell(value)).join(","),
       ),
     ];
 
