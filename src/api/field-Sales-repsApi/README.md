@@ -8,7 +8,7 @@ This module provides comprehensive task management functionality for the TRACCBO
 - ✅ Task assignment to sales representatives
 - ✅ Task status management (pending, completed, overdue)
 - ✅ Place suggestions integration with coordinates
-- ✅ Interactive Leaflet map previews
+- ✅ Interactive Google map previews
 - ✅ Real-time staff data fetching
 - ✅ Comprehensive error handling
 - ✅ Loading states and user feedback

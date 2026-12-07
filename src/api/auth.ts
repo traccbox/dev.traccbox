@@ -19,7 +19,7 @@ import {
 import Cookies from "js-cookie";
 import dashboardApi from "./AxiosInstance";
 
-const API_BASE = import.meta.env.VITE_API_BASE;
+const API_BASE = import.meta.env.VITE_API_BASE || "https://api.traccbox.com/api/v1";
 
 const api = axios.create({
   baseURL: API_BASE,

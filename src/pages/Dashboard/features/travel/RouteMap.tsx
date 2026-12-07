@@ -1,8 +1,8 @@
 import React, { useEffect, useRef } from "react";
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
 import { TripRoutePoint, TripStop } from "@/api/travels/types";
 import { escapeHtml } from "@/utils/safe";
+import { fitTo, htmlMarker, hoverLabel, useGoogleMap } from "@/components/maps/google";
+import MapFrame from "@/components/maps/MapFrame";
 
 interface Props {
   route: TripRoutePoint[];
@@ -15,12 +15,8 @@ interface Props {
 
 const NO_STOPS: TripStop[] = []; // stable ref so the layer effect doesn't re-run
 
-const icon = (color: string, label: string) =>
-  L.divIcon({
-    className: "",
-    html: `<div style="background:${color};color:#fff;font-size:10px;font-weight:600;padding:3px 6px;border-radius:9999px;box-shadow:0 2px 6px rgba(0,0,0,.25);white-space:nowrap">${escapeHtml(label)}</div>`,
-    iconSize: [1, 1],
-  });
+const pill = (color: string, label: string) =>
+  `<div style="background:${color};color:#fff;font-size:10px;font-weight:600;padding:3px 6px;border-radius:9999px;box-shadow:0 2px 6px rgba(0,0,0,.25);white-space:nowrap">${escapeHtml(label)}</div>`;
 
 const RouteMap: React.FC<Props> = ({
   route,
@@ -28,87 +24,60 @@ const RouteMap: React.FC<Props> = ({
   playbackIndex = -1,
   height = 380,
 }) => {
-  const ref = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const layerRef = useRef<L.LayerGroup | null>(null);
-  const playRef = useRef<L.Marker | null>(null);
+  const { ref, map, error } = useGoogleMap({ scrollwheel: false });
 
   useEffect(() => {
-    if (!ref.current || mapRef.current) return;
-    const map = L.map(ref.current, { zoomControl: true, scrollWheelZoom: false });
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "&copy; OpenStreetMap",
-    }).addTo(map);
-    mapRef.current = map;
-    layerRef.current = L.layerGroup().addTo(map);
-    const ro = new ResizeObserver(() => map.invalidateSize());
-    ro.observe(ref.current);
-    return () => {
-      ro.disconnect();
-      map.remove();
-      mapRef.current = null;
+    if (!map || !route.length) return;
+    const cleanups: (() => void)[] = [];
+    const add = (position: [number, number], html: string) => {
+      const m = htmlMarker(map, position, html);
+      cleanups.push(m.remove);
     };
-  }, []);
 
-  useEffect(() => {
-    const map = mapRef.current;
-    const layer = layerRef.current;
-    if (!map || !layer || !route.length) return;
-    layer.clearLayers();
-
-    const latlngs = route.map((p) => [p.lat, p.lng] as [number, number]);
-    L.polyline(latlngs, { color: "#1658E5", weight: 4, opacity: 0.85 }).addTo(layer);
+    const line = new google.maps.Polyline({
+      map,
+      path: route.map((p) => ({ lat: p.lat, lng: p.lng })),
+      strokeColor: "#1658E5",
+      strokeWeight: 4,
+      strokeOpacity: 0.85,
+    });
+    cleanups.push(() => line.setMap(null));
 
     route.forEach((p, i) => {
-      const last = route.length - 1;
-      if (i === 0)
-        L.marker([p.lat, p.lng], { icon: icon("#16A34A", `Start ${p.time}`) }).addTo(layer);
-      else if (i === last)
-        L.marker([p.lat, p.lng], { icon: icon("#E11D48", `End ${p.time}`) }).addTo(layer);
-      else
-        L.circleMarker([p.lat, p.lng], {
-          radius: 4,
-          color: "#1658E5",
-          fillColor: "#fff",
-          fillOpacity: 1,
-        })
-          .bindTooltip(
-            escapeHtml(`${p.time} • ${p.speed_kmh ?? 0} km/h • ±${Math.round(p.accuracy_m ?? 0)} m`),
-          )
-          .addTo(layer);
+      if (i === 0) add([p.lat, p.lng], pill("#16A34A", `Start ${p.time}`));
+      else if (i === route.length - 1) add([p.lat, p.lng], pill("#E11D48", `End ${p.time}`));
+      else {
+        const dot = new google.maps.Marker({
+          map,
+          position: { lat: p.lat, lng: p.lng },
+          icon: { path: google.maps.SymbolPath.CIRCLE, scale: 4, strokeColor: "#1658E5", strokeWeight: 2, fillColor: "#fff", fillOpacity: 1 },
+        });
+        const unhover = hoverLabel(map, dot, `${p.time} • ${p.speed_kmh ?? 0} km/h • ±${Math.round(p.accuracy_m ?? 0)} m`);
+        cleanups.push(() => {
+          unhover();
+          dot.setMap(null);
+        });
+      }
     });
 
     stops.forEach((st, i) => {
-      const dur =
-        st.duration_minutes != null ? ` • ${Math.round(st.duration_minutes)} min` : "";
-      L.marker([st.lat, st.lng], {
-        icon: icon("#F59E0B", `${st.label || `Stop ${i + 1}`}${dur}`),
-      }).addTo(layer);
+      const dur = st.duration_minutes != null ? ` • ${Math.round(st.duration_minutes)} min` : "";
+      add([st.lat, st.lng], pill("#F59E0B", `${st.label || `Stop ${i + 1}`}${dur}`));
     });
 
-    map.fitBounds(L.latLngBounds(latlngs).pad(0.2), { animate: false });
-    // The page may be gone before this fires; resizing a removed map throws.
-    const timer = setTimeout(() => { if (mapRef.current === map) map.invalidateSize(); }, 120);
-    return () => clearTimeout(timer);
-  }, [route, stops]);
+    fitTo(map, route.map((p) => [p.lat, p.lng]));
+    return () => cleanups.forEach((fn) => fn());
+  }, [map, route, stops]);
 
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    if (playRef.current) {
-      map.removeLayer(playRef.current);
-      playRef.current = null;
-    }
     const p = route[playbackIndex];
-    if (playbackIndex >= 0 && p) {
-      playRef.current = L.marker([p.lat, p.lng], {
-        icon: icon("#111827", `🚗 ${p.time}`),
-      }).addTo(map);
-      map.panTo([p.lat, p.lng]);
-    }
-  }, [playbackIndex, route]);
+    if (!map || playbackIndex < 0 || !p) return;
+    const m = htmlMarker(map, [p.lat, p.lng], pill("#111827", `🚗 ${p.time}`));
+    map.panTo({ lat: p.lat, lng: p.lng });
+    return m.remove;
+  }, [map, playbackIndex, route]);
 
-  return <div ref={ref} style={{ height }} className="w-full rounded-xl overflow-hidden" />;
+  return <MapFrame ref={ref} error={error} height={height} label="Trip route" />;
 };
 
 export default RouteMap;

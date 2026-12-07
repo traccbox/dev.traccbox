@@ -1,8 +1,8 @@
 import React, { useEffect, useRef } from "react";
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
 import { BoundaryShape } from "./types";
 import { WorkAreaBoundary } from "@/api/geoFencing/typesGeoFencing";
+import { fitTo, hoverLabel, LAGOS, LatLng, toLatLng, useGoogleMap } from "@/components/maps/google";
+import MapFrame from "@/components/maps/MapFrame";
 
 /** Minimal shape the map needs — works for both list items and drafts. */
 export interface MapArea {
@@ -12,17 +12,6 @@ export interface MapArea {
   boundary?: WorkAreaBoundary | null;
   locations?: { name: string; boundary?: WorkAreaBoundary | null }[];
 }
-
-delete (L.Icon.Default.prototype as any)._getIconUrl;
-
-L.Icon.Default.mergeOptions({
-  iconRetinaUrl:
-    "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png",
-  iconUrl:
-    "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png",
-  shadowUrl:
-    "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png",
-});
 
 const TYPE_COLOR: Record<string, string> = {
   office: "#1658E5",
@@ -65,151 +54,67 @@ export default function WorkAreaMap({
   centerOverride,
   zoomOverride,
 }: Props) {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const { ref, map, error } = useGoogleMap({
+    center: toLatLng(centerOverride || LAGOS),
+    zoom: zoomOverride || 13,
+  });
+  const drawShapeRef = useRef<google.maps.Circle | google.maps.Polygon | google.maps.Polyline | null>(null);
+  const polyPointsRef = useRef<LatLng[]>([]);
 
-  const mapRef = useRef<L.Map | null>(null);
-
-  const layersRef = useRef<L.Layer[]>([]);
-
-  const tileRef = useRef<L.TileLayer | null>(null);
-
-  const drawLayerRef = useRef<L.Layer | null>(null);
-
-  const polyPointsRef = useRef<[number, number][]>([]);
-
-  /**
-   * Keep the latest interactiveDraw values here.
-   *
-   * This allows us to register the Leaflet click
-   * listener only once instead of every render.
-   */
+  // The latest drawing settings, so click listeners don't need re-registering every render.
   const interactiveDrawRef = useRef(interactiveDraw);
-
   useEffect(() => {
     interactiveDrawRef.current = interactiveDraw;
   }, [interactiveDraw]);
 
-  /**
-   * Create map
-   */
-  useEffect(() => {
-    if (!containerRef.current || mapRef.current) {
+  // One handler for clicks on the map and on shapes already drawn there.
+  const drawAtRef = useRef((event: google.maps.MapMouseEvent) => {
+    const draw = interactiveDrawRef.current;
+    if (!draw || !event.latLng) return;
+    const point: LatLng = [event.latLng.lat(), event.latLng.lng()];
+    if (draw.mode === "circle") {
+      draw.onChange({ kind: "circle", center: point, radius: draw.radius || 200 });
       return;
     }
+    polyPointsRef.current = [...polyPointsRef.current, point];
+    draw.onChange({ kind: "polygon", points: [...polyPointsRef.current] });
+  });
 
-    const map = L.map(containerRef.current, {
-      zoomControl: true,
-    }).setView(centerOverride || [6.5244, 3.3792], zoomOverride || 13);
+  useEffect(() => {
+    map?.setMapTypeId(satellite ? "hybrid" : "roadmap");
+  }, [map, satellite]);
 
-    mapRef.current = map;
+  /** Saved work areas */
+  useEffect(() => {
+    if (!map) return;
+    const cleanups: (() => void)[] = [];
 
-    tileRef.current = L.tileLayer(
-      satellite
-        ? "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
-        : "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-      {
-        attribution: "© OpenStreetMap",
-        maxZoom: 19,
-      },
-    ).addTo(map);
-
-    /**
-     * The map can sometimes be inside a modal/drawer
-     * whose size isn't available immediately.
-     */
-    const timeout = setTimeout(() => {
-      if (mapRef.current) {
-        map.invalidateSize();
-      }
-    }, 200);
-
-    const resizeObserver = new ResizeObserver(() => {
-      if (mapRef.current) {
-        map.invalidateSize();
-      }
-    });
-
-    resizeObserver.observe(containerRef.current);
-
-    return () => {
-      clearTimeout(timeout);
-      resizeObserver.disconnect();
-
-      if (mapRef.current) {
-        mapRef.current.off();
-        mapRef.current.remove();
-        mapRef.current = null;
-      }
-
-      tileRef.current = null;
-      drawLayerRef.current = null;
-      layersRef.current = [];
+    const add = (shape: google.maps.Circle | google.maps.Polygon, label: string, id: string) => {
+      const click = shape.addListener("click", (e: google.maps.MapMouseEvent) => {
+        onSelect?.(id);
+        drawAtRef.current(e);
+      });
+      const unhover = hoverLabel(map, shape, label);
+      cleanups.push(() => {
+        unhover();
+        click.remove();
+        shape.setMap(null);
+      });
     };
-
-    // Map should only be created once.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  /**
-   * Change tile layer
-   */
-  useEffect(() => {
-    const map = mapRef.current;
-
-    if (!map) {
-      return;
-    }
-
-    if (tileRef.current) {
-      map.removeLayer(tileRef.current);
-    }
-
-    tileRef.current = L.tileLayer(
-      satellite
-        ? "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
-        : "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-      {
-        attribution: "© OpenStreetMap",
-        maxZoom: 19,
-      },
-    ).addTo(map);
-  }, [satellite]);
-
-  /**
-   * Render saved work areas
-   */
-  useEffect(() => {
-    const map = mapRef.current;
-
-    if (!map) {
-      return;
-    }
-
-    // Remove previously rendered areas
-    layersRef.current.forEach((layer) => {
-      if (map.hasLayer(layer)) {
-        map.removeLayer(layer);
-      }
-    });
-
-    layersRef.current = [];
 
     areas.forEach((area) => {
       const color = TYPE_COLOR[area.type ?? ""] || "#1658E5";
-
       const isSelected = area.id === selectedId;
+      const style = {
+        map,
+        strokeColor: color,
+        strokeWeight: isSelected ? 3 : 1.5,
+        fillColor: color,
+        fillOpacity: isSelected ? 0.35 : 0.15,
+      };
 
-      const weight = isSelected ? 3 : 1.5;
-
-      const fillOpacity = isSelected ? 0.35 : 0.15;
-
-      /**
-       * An area can contain multiple locations.
-       */
-      const shapes: {
-        label: string;
-        boundary: BoundaryShape;
-      }[] = area.locations?.length
+      // An area can contain multiple locations.
+      const shapes: { label: string; boundary: BoundaryShape }[] = area.locations?.length
         ? area.locations
             .filter((location) => location.boundary)
             .map((location) => ({
@@ -217,271 +122,105 @@ export default function WorkAreaMap({
               boundary: location.boundary as WorkAreaBoundary,
             }))
         : area.boundary
-          ? [
-              {
-                label: area.name,
-                boundary: area.boundary,
-              },
-            ]
+          ? [{ label: area.name, boundary: area.boundary }]
           : [];
 
       shapes.forEach(({ label, boundary }) => {
         if (boundary.kind === "circle") {
-          const layer = L.circle(boundary.center, {
-            radius: boundary.radius,
-            color,
-            weight,
-            fillColor: color,
-            fillOpacity,
-          });
-          layer.bindTooltip(label, { direction: "top" });
-          layer.on("click", () => { onSelect?.(area.id); });
-          layer.addTo(map);
-          layersRef.current.push(layer);
+          add(new google.maps.Circle({ ...style, center: toLatLng(boundary.center), radius: boundary.radius }), label, area.id);
         }
-
-        if (boundary.kind === "polygon" && boundary.points && boundary.points.length > 0) {
-          const layer = L.polygon(boundary.points, {
-            color,
-            weight,
-            fillColor: color,
-            fillOpacity,
-          });
-          layer.bindTooltip(label, { direction: "top" });
-          layer.on("click", () => { onSelect?.(area.id); });
-          layer.addTo(map);
-          layersRef.current.push(layer);
+        if (boundary.kind === "polygon" && boundary.points?.length) {
+          add(new google.maps.Polygon({ ...style, paths: boundary.points.map(toLatLng) }), label, area.id);
         }
-
-        if (boundary.kind === "multipolygon" && boundary.rings && boundary.rings.length > 0) {
+        if (boundary.kind === "multipolygon" && boundary.rings?.length) {
           boundary.rings.forEach((ring, ringIdx) => {
             if (!ring || ring.length < 3) return;
-            const layer = L.polygon(ring, {
-              color,
-              weight,
-              fillColor: color,
-              fillOpacity,
-            });
-            layer.bindTooltip(ringIdx === 0 ? label : `${label} (part ${ringIdx + 1})`, { direction: "top" });
-            layer.on("click", () => { onSelect?.(area.id); });
-            layer.addTo(map);
-            layersRef.current.push(layer);
+            add(new google.maps.Polygon({ ...style, paths: ring.map(toLatLng) }), ringIdx === 0 ? label : `${label} (part ${ringIdx + 1})`, area.id);
           });
         }
       });
     });
 
-    /**
-     * Fit selected area into view.
-     */
-    if (selectedId) {
-      const selectedArea = areas.find((area) => area.id === selectedId);
+    return () => cleanups.forEach((fn) => fn());
+  }, [map, areas, selectedId, onSelect]);
 
-      if (selectedArea) {
-        const bounds = L.latLngBounds([]);
-
-        const boundaries = selectedArea.locations?.length
-          ? selectedArea.locations
-              .map((location) => location.boundary)
-              .filter((b): b is WorkAreaBoundary => !!b)
-          : selectedArea.boundary
-            ? [selectedArea.boundary]
-            : [];
-
-        boundaries.forEach((boundary) => {
-          if (boundary.kind === "circle") {
-            const lat = boundary.center[0];
-            const lng = boundary.center[1];
-            const radius = boundary.radius;
-
-            const latOffset = radius / 111111;
-            const lngOffset = radius / (111111 * Math.cos((lat * Math.PI) / 180));
-
-            bounds.extend([lat - latOffset, lng - lngOffset]);
-            bounds.extend([lat + latOffset, lng + lngOffset]);
-          }
-
-          if (boundary.kind === "polygon" && boundary.points?.length) {
-            boundary.points.forEach((point) => {
-              bounds.extend(point);
-            });
-          }
-
-          if (boundary.kind === "multipolygon" && boundary.rings?.length) {
-            boundary.rings.forEach((ring) => {
-              ring.forEach((point) => bounds.extend(point));
-            });
-          }
-        });
-
-        if (bounds.isValid()) {
-          map.fitBounds(bounds, {
-            padding: [40, 40],
-            maxZoom: 16,
-          });
-        }
-      }
-    }
-
-    map.invalidateSize();
-  }, [areas, selectedId, onSelect]);
-
-  /**
-   * Leaflet map click listener.
-   *
-   * IMPORTANT:
-   * This listener is registered ONCE.
-   */
+  /** Bring the selected area into view */
   useEffect(() => {
-    const map = mapRef.current;
+    if (!map || !selectedId) return;
+    const selected = areas.find((area) => area.id === selectedId);
+    if (!selected) return;
 
-    if (!map) {
-      return;
-    }
+    const boundaries = selected.locations?.length
+      ? selected.locations.map((location) => location.boundary).filter((b): b is WorkAreaBoundary => !!b)
+      : selected.boundary
+        ? [selected.boundary]
+        : [];
 
-    const clickHandler = (event: L.LeafletMouseEvent) => {
-      const draw = interactiveDrawRef.current;
-
-      if (!draw) {
-        return;
+    const points: LatLng[] = [];
+    boundaries.forEach((boundary) => {
+      if (boundary.kind === "circle") {
+        const [lat, lng] = boundary.center;
+        const latOffset = boundary.radius / 111111;
+        const lngOffset = boundary.radius / (111111 * Math.cos((lat * Math.PI) / 180));
+        points.push([lat - latOffset, lng - lngOffset], [lat + latOffset, lng + lngOffset]);
       }
+      if (boundary.kind === "polygon" && boundary.points?.length) points.push(...boundary.points);
+      if (boundary.kind === "multipolygon" && boundary.rings?.length) boundary.rings.forEach((ring) => points.push(...ring));
+    });
 
-      /**
-       * Make sure the Leaflet event actually contains
-       * a valid LatLng.
-       */
-      if (!event.latlng) {
-        return;
-      }
+    fitTo(map, points, 40, 16);
+  }, [map, areas, selectedId]);
 
-      const { lat, lng } = event.latlng;
+  /** Clicks on the map while drawing */
+  useEffect(() => {
+    if (!map) return;
+    const click = map.addListener("click", (e: google.maps.MapMouseEvent) => drawAtRef.current(e));
+    return () => click.remove();
+  }, [map]);
 
-      /**
-       * CIRCLE
-       */
-      if (draw.mode === "circle") {
-        const radius = draw.radius || 200;
-
-        const newShape: BoundaryShape = {
-          kind: "circle",
-          center: [lat, lng],
-          radius,
-        };
-
-        draw.onChange(newShape);
-
-        return;
-      }
-
-      /**
-       * POLYGON
-       */
-      if (draw.mode === "polygon") {
-        polyPointsRef.current = [...polyPointsRef.current, [lat, lng]];
-
-        const newShape: BoundaryShape = {
-          kind: "polygon",
-          points: [...polyPointsRef.current],
-        };
-
-        draw.onChange(newShape);
-      }
-    };
-
-    map.on("click", clickHandler);
-
-    return () => {
-      map.off("click", clickHandler);
-    };
-  }, []);
-
-  /**
-   * Reset polygon points when switching mode
-   */
+  // Reset polygon points when switching mode
   useEffect(() => {
     polyPointsRef.current = [];
-
-    /**
-     * If we switched to circle mode, make sure
-     * old polygon points don't remain.
-     */
   }, [interactiveDraw?.mode]);
 
-  /**
-   * Render current drawing
-   */
+  /** The shape being drawn */
   useEffect(() => {
-    const map = mapRef.current;
-
-    if (!map) {
-      return;
-    }
-
-    /**
-     * Remove previous drawing
-     */
-    if (drawLayerRef.current) {
-      if (map.hasLayer(drawLayerRef.current)) {
-        map.removeLayer(drawLayerRef.current);
-      }
-
-      drawLayerRef.current = null;
-    }
+    drawShapeRef.current?.setMap(null);
+    drawShapeRef.current = null;
 
     const shape = interactiveDraw?.shape;
+    if (!map || !shape) return;
 
-    if (!shape) {
-      return;
-    }
-
-    /**
-     * Circle
-     */
+    // Not clickable, so the next point can be placed on top of it.
+    const style = { map, strokeColor: "#1658E5", strokeWeight: 3, fillColor: "#1658E5", fillOpacity: 0.25, clickable: false };
     if (shape.kind === "circle") {
-      drawLayerRef.current = L.circle(shape.center, {
-        radius: shape.radius,
-        color: "#1658E5",
-        fillColor: "#1658E5",
-        fillOpacity: 0.25,
-      }).addTo(map);
-
-      return;
+      drawShapeRef.current = new google.maps.Circle({ ...style, center: toLatLng(shape.center), radius: shape.radius });
+    } else if (shape.kind === "polygon" && shape.points?.length) {
+      // With one or two points there is no area yet, so show them as a line with dots.
+      drawShapeRef.current =
+        shape.points.length < 3
+          ? new google.maps.Polyline({
+              map,
+              path: shape.points.map(toLatLng),
+              strokeColor: "#1658E5",
+              strokeWeight: 3,
+              clickable: false,
+              icons: [{ icon: { path: google.maps.SymbolPath.CIRCLE, scale: 4, fillOpacity: 1 }, offset: "0" }, { icon: { path: google.maps.SymbolPath.CIRCLE, scale: 4, fillOpacity: 1 }, offset: "100%" }],
+            })
+          : new google.maps.Polygon({ ...style, paths: shape.points.map(toLatLng) });
     }
 
-    /**
-     * Polygon
-     */
-    if (shape.kind === "polygon" && shape.points && shape.points.length > 0) {
-      drawLayerRef.current = L.polygon(shape.points, {
-        color: "#1658E5",
-        fillColor: "#1658E5",
-        fillOpacity: 0.25,
-      }).addTo(map);
-    }
-  }, [interactiveDraw?.shape]);
+    return () => {
+      drawShapeRef.current?.setMap(null);
+    };
+  }, [map, interactiveDraw?.shape]);
 
-  /**
-   * Update map center
-   */
+  /** Update map center */
   useEffect(() => {
-    const map = mapRef.current;
+    if (!map || !centerOverride) return;
+    map.setCenter(toLatLng(centerOverride));
+    if (zoomOverride) map.setZoom(zoomOverride);
+  }, [map, centerOverride, zoomOverride]);
 
-    if (!map || !centerOverride) {
-      return;
-    }
-
-    map.setView(centerOverride, zoomOverride || map.getZoom());
-  }, [centerOverride, zoomOverride]);
-
-  return (
-    <div
-      ref={containerRef}
-      style={{
-        height,
-        width: "100%",
-        borderRadius: 12,
-        overflow: "hidden",
-      }}
-    />
-  );
+  return <MapFrame ref={ref} error={error} height={height} label="Work areas" />;
 }

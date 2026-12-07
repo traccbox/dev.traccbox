@@ -17,7 +17,6 @@ import LocationTracking, { MapCard } from "./features/gps/LocationTracking";
 import { useLocationTrackingContext } from "@/contexts/LocationTrackingContext";
 import { useStaffData } from "@/api/settingsApi/hooks/useStaffData";
 
-// import {MapContainer} from "leaflet"
 
 export default function Home() {
   const { user } = useAuth();

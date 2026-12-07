@@ -18,7 +18,7 @@ import {
   PlaceSuggestionResponse,
   PlaceSuggestionItem,
 } from "@/api/field-Sales-repsApi/TaskService";
-import LeafletMap from "@/components/maps/LeafletMap";
+import PointMap from "@/components/maps/PointMap";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { useNavigate } from "react-router-dom";
 
@@ -664,7 +664,7 @@ export default function TaskAssignment() {
 
               {formData.location ? (
                 <div className="space-y-4">
-                  {/* Leaflet Map Preview */}
+                  {/* Map preview */}
                   <div
                     className="border border-gray-300 rounded-lg overflow-hidden bg-gray-100"
                     style={{ height: "200px" }}
@@ -672,7 +672,7 @@ export default function TaskAssignment() {
                     {selectedCoordinates &&
                     selectedCoordinates.lat &&
                     selectedCoordinates.lng ? (
-                      <LeafletMap
+                      <PointMap
                         latitude={selectedCoordinates.lat}
                         longitude={selectedCoordinates.lng}
                         locationName={formData.location}

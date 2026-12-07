@@ -1,6 +1,7 @@
 // api/performance/apiPerformance.ts
 
 import api from "../AxiosInstance";
+import { gpsText } from "@/utils/gps";
 import {
   BranchPerformanceReportRow,
   EmployeePerformanceReportRow,
@@ -21,7 +22,11 @@ import {
   UpdatePerformanceLogStatusResponse,
   GetEmployeeReportParams,
   GetEmployeeReportResponse,
+  PerformanceLog,
 } from "./types";
+
+// The screens and exports show the location as text.
+const readable = (log: PerformanceLog): PerformanceLog => ({ ...log, gps: gpsText(log.gps) });
 
 export async function getPerformanceLogs(
   params?: GetPerformanceLogsParams,
@@ -33,7 +38,7 @@ export async function getPerformanceLogs(
     },
   );
 
-  return response.data;
+  return { ...response.data, data: (response.data.data ?? []).map(readable) };
 }
 
 export async function getPerformanceFilters(): Promise<GetPerformanceFiltersResponse> {
@@ -90,7 +95,8 @@ export async function getPerformanceLog(
     `/performance/logs/${logId}`,
   );
 
-  return response.data;
+  const { data } = response.data;
+  return { ...response.data, data: data && readable(data) };
 }
 
 export async function updatePerformanceLogStatus(

@@ -1,39 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
 import { StaffLocations } from "@/hooks/useLocationTracking";
 import { format } from "date-fns";
 import { reverseGeocode } from "@/utils/reverseGeocode";
+import { escapeHtml } from "@/utils/safe";
+import { fitTo, htmlMarker, HtmlMarker, toLatLng, useGoogleMap } from "./google";
+import MapFrame from "./MapFrame";
 
-// Fix for default markers in Leaflet with Vite
-delete L.Icon.Default.prototype._getIconUrl;
-L.Icon.Default.mergeOptions({
-  iconRetinaUrl:
-    "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png",
-  iconUrl:
-    "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png",
-  shadowUrl:
-    "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png",
-});
-
-// Custom marker icon for staff
-const createStaffIcon = (color: string = "#3388ff") => {
-  return L.divIcon({
-    className: "custom-staff-marker",
-    html: `<div style="
-      background-color: ${color};
-      width: 24px;
-      height: 24px;
-      border-radius: 50% 50% 50% 0;
-      transform: rotate(-45deg);
-      border: 2px solid white;
-      box-shadow: 0 2px 4px rgba(0,0,0,0.3);
-    "></div>`,
-    iconSize: [24, 24],
-    iconAnchor: [12, 24],
-    popupAnchor: [0, -24],
-  });
-};
+// Teardrop pin for a staff member
+const STAFF_PIN = `<div style="background:#3388ff;width:24px;height:24px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:2px solid white;box-shadow:0 2px 4px rgba(0,0,0,0.3);margin-bottom:5px"></div>`;
 
 interface StaffInfo {
   name: string;
@@ -61,41 +35,20 @@ const LocationMap: React.FC<LocationMapProps> = ({
   staffNames = {},
   staffInfo = {},
 }) => {
-  const mapRef = useRef<HTMLDivElement>(null);
-  const mapInstanceRef = useRef<L.Map | null>(null);
-  const markersRef = useRef<Map<string, L.Marker>>(new Map());
+  const { ref, map, error } = useGoogleMap({ zoom: 10 });
+  const markersRef = useRef<Map<string, HtmlMarker>>(new Map());
+  const popupsRef = useRef<Map<string, string>>(new Map());
+  const infoRef = useRef<google.maps.InfoWindow | null>(null);
+  const openIdRef = useRef<string | null>(null);
   const addressesRef = useRef<Map<string, string>>(new Map()); // Cache addresses by staffId
   const [addresses, setAddresses] = useState<Record<string, string>>({});
+  const positionsRef = useRef<Record<string, [number, number]>>({});
   const lastFitKeyRef = useRef<string>(""); // re-fit only when visible staff change
-
-  // Initialize map
-  useEffect(() => {
-    if (!mapRef.current) return;
-
-    // Initialize map with default view (can be adjusted based on locations)
-    const map = L.map(mapRef.current).setView([6.5244, 3.3792], 10); // Default to Lagos, Nigeria
-
-    // Add tile layer
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "© OpenStreetMap contributors",
-      maxZoom: 19,
-    }).addTo(map);
-
-    mapInstanceRef.current = map;
-
-    return () => {
-      if (mapInstanceRef.current) {
-        mapInstanceRef.current.remove();
-        mapInstanceRef.current = null;
-      }
-    };
-  }, []);
 
   // Update markers when locations change
   useEffect(() => {
-    if (!mapInstanceRef.current) return;
+    if (!map) return;
 
-    const map = mapInstanceRef.current;
     const markers = markersRef.current;
 
     // Determine which locations to show
@@ -110,11 +63,13 @@ const LocationMap: React.FC<LocationMapProps> = ({
     // Remove markers that are no longer needed
     Array.from(markers.keys()).forEach((staffId) => {
       if (!locationsToShow[staffId]) {
-        const marker = markers.get(staffId);
-        if (marker) {
-          map.removeLayer(marker);
-        }
+        markers.get(staffId)?.remove();
         markers.delete(staffId);
+        popupsRef.current.delete(staffId);
+        if (openIdRef.current === staffId) {
+          infoRef.current?.close();
+          openIdRef.current = null;
+        }
       }
     });
 
@@ -124,13 +79,7 @@ const LocationMap: React.FC<LocationMapProps> = ({
         async ([staffId, location]) => {
           const { latitude, longitude } = location;
 
-          if (!latitude || !longitude) {
-            console.warn(
-              `⚠️ Invalid location data for staff ${staffId}:`,
-              location,
-            );
-            return;
-          }
+          if (!latitude || !longitude) return;
 
           // Server already resolved the address: no third-party lookup needed
           if (location.address) return;
@@ -144,8 +93,7 @@ const LocationMap: React.FC<LocationMapProps> = ({
                 ...prev,
                 [staffId]: geocodeResult.displayName,
               }));
-            } catch (error) {
-              console.error(`❌ Error fetching address for ${staffId}:`, error);
+            } catch {
               const fallback = `Latitude: ${latitude.toFixed(
                 6,
               )} | Longitude: ${longitude.toFixed(6)}`;
@@ -168,13 +116,7 @@ const LocationMap: React.FC<LocationMapProps> = ({
     Object.entries(locationsToShow).forEach(([staffId, location]) => {
       const { latitude, longitude, timestamp, task_status } = location;
 
-      if (!latitude || !longitude) {
-        console.warn(
-          `⚠️ Invalid location data for staff ${staffId}:`,
-          location,
-        );
-        return;
-      }
+      if (!latitude || !longitude) return;
 
       const info = staffInfo[staffId];
       const staffName = info?.name || staffNames[staffId] || staffId;
@@ -188,39 +130,23 @@ const LocationMap: React.FC<LocationMapProps> = ({
       const address =
         location.address ||
         addressesRef.current.get(staffId) ||
-        // addresses[staffId] ||
         addresses[staffId] ||
-        // `${location.address}`;
         `Latitude: ${latitude.toFixed(6)} | Longitude: ${longitude.toFixed(6)}`;
-
-      console.log("This is the address of the agent", address);
-      console.log(`🗺️ Updating marker for staff:`, {
-        staffId,
-        name: staffName,
-        role: staffRole,
-        location: { latitude, longitude },
-        address,
-        timestamp,
-      });
-
-      // Latitude: ${latitude.toFixed(6)} | Longitude: ${longitude.toFixed(
-      //     6,
-      //   )}
 
       // Create popup content with enhanced information (matching the sample format)
       const popupContent = `
         <div style="min-width: 250px; padding: 12px;">
-          <h3 style="margin: 0 0 8px 0; font-weight: 600; font-size: 16px; color: #1a1a1a;">${staffName}</h3>
+          <h3 style="margin: 0 0 8px 0; font-weight: 600; font-size: 16px; color: #1a1a1a;">${escapeHtml(staffName)}</h3>
           ${
             staffRole
-              ? `<p style="margin: 0 0 8px 0; font-size: 13px; color: #4a5568; font-weight: 500;">${staffRole}${
-                  staffJobTitle ? ` • ${staffJobTitle}` : ""
+              ? `<p style="margin: 0 0 8px 0; font-size: 13px; color: #4a5568; font-weight: 500;">${escapeHtml(staffRole)}${
+                  staffJobTitle ? ` • ${escapeHtml(staffJobTitle)}` : ""
                 }</p>`
               : ""
           }
           <hr style="margin: 8px 0; border: none; border-top: 1px solid #e2e8f0;" />
           <p style="margin: 6px 0; font-size: 13px; color: #374151; line-height: 1.5;">
-            ${address}
+            ${escapeHtml(address)}
           </p> 
 
           <hr style="margin: 8px 0; border: none; border-top: 1px solid #e2e8f0;" />
@@ -234,7 +160,7 @@ const LocationMap: React.FC<LocationMapProps> = ({
                     : ""
                 }${
                   location.geofence.reason
-                    ? `<br/><span style="color:#6b7280">${location.geofence.reason}</span>`
+                    ? `<br/><span style="color:#6b7280">${escapeHtml(location.geofence.reason)}</span>`
                     : ""
                 }${
                   location.geofence.violation_opened
@@ -252,7 +178,7 @@ const LocationMap: React.FC<LocationMapProps> = ({
                   : task_status === "pending"
                   ? "#f59e0b"
                   : "#6b7280"
-            }">${task_status || "N/A"}</span>
+            }">${escapeHtml(task_status || "N/A")}</span>
           </p>
           ${
             location.speed != null
@@ -270,27 +196,36 @@ const LocationMap: React.FC<LocationMapProps> = ({
             <strong>Last Updated:</strong> ${formattedTime}
           </p>
           <p style="margin: 6px 0 0 0; font-size: 10px; color: #9ca3af;">
-            Staff ID: ${staffId}
+            Staff ID: ${escapeHtml(staffId)}
           </p>
         </div>
       `;
 
-      if (markers.has(staffId)) {
-        // Update existing marker
-        const marker = markers.get(staffId);
-        if (marker) {
-          marker.setLatLng([latitude, longitude]);
-          marker.setPopupContent(popupContent);
-        }
+      popupsRef.current.set(staffId, popupContent);
+      const existing = markers.get(staffId);
+      if (existing) {
+        existing.setPosition([latitude, longitude]);
       } else {
-        // Create new marker with custom icon
-        const marker = L.marker([latitude, longitude], {
-          icon: createStaffIcon(),
-        }) 
-          .addTo(map)
-          .bindPopup(popupContent);
-
+        const marker = htmlMarker(map, [latitude, longitude], STAFF_PIN, {
+          anchor: "bottom",
+          title: staffName,
+          onClick: () => {
+            infoRef.current ??= new google.maps.InfoWindow();
+            openIdRef.current = staffId;
+            infoRef.current.setContent(popupsRef.current.get(staffId) ?? "");
+            infoRef.current.setPosition(toLatLng(positionsRef.current[staffId]));
+            infoRef.current.setOptions({ pixelOffset: new google.maps.Size(0, -30) });
+            infoRef.current.open({ map });
+          },
+        });
         markers.set(staffId, marker);
+      }
+      positionsRef.current[staffId] = [latitude, longitude];
+
+      // Keep an open popup up to date
+      if (openIdRef.current === staffId) {
+        infoRef.current?.setContent(popupContent);
+        infoRef.current?.setPosition({ lat: latitude, lng: longitude });
       }
     });
 
@@ -301,15 +236,10 @@ const LocationMap: React.FC<LocationMapProps> = ({
     const fitKey = Object.keys(locationsToShow).sort().join(",");
     if (validLocations.length > 0 && fitKey !== lastFitKeyRef.current) {
       lastFitKeyRef.current = fitKey;
-      const bounds = L.latLngBounds(
-        validLocations.map((loc) => [loc.latitude, loc.longitude]),
-      );
-      map.fitBounds(bounds, { padding: [50, 50] });
-      console.log(
-        `🗺️ Map bounds updated for ${validLocations.length} marker(s)`,
-      );
+      fitTo(map, validLocations.map((loc) => [loc.latitude, loc.longitude]), 50, 16);
     }
   }, [
+    map,
     staffLocations,
     selectedStaffId,
     showAll,
@@ -318,13 +248,7 @@ const LocationMap: React.FC<LocationMapProps> = ({
     addresses,
   ]);
 
-  return (
-    <div
-      ref={mapRef}
-      className={`location-map ${className}`}
-      style={{ height, width: "100%", borderRadius: "8px", overflow: "hidden" }}
-    />
-  );
+  return <MapFrame ref={ref} error={error} height={height} className={className} label="Staff locations" />;
 };
 
 export default LocationMap;
