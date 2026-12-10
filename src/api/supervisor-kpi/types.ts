@@ -69,7 +69,10 @@ export type SystemMetricKey =
   | "completion_rate"
   | "attendance_rate"
   | "report_compliance"
-  | "incident_control";
+  | "incident_control"
+  | "punctuality"
+  | "rework_control"
+  | "gps_compliance";
 
 export type KpiMetricSource = "system" | "report_field" | "manual";
 
@@ -117,6 +120,8 @@ export interface TaskTemplate {
   defaultTarget?: number;
   requiresReview: boolean;
   requiresEvidence: boolean;
+  /** How finished work is checked. Defaults from requiresReview. */
+  verification?: VerificationLevel;
   checklist: string[];
   /** What the checklist is called, e.g. "Patrol checkpoints" or "Opening routine". */
   checklistLabel?: string;
@@ -129,6 +134,10 @@ export interface WorkspaceConfig {
   units: string[];
   /** What kinds of incidents this business records (safety, failed delivery, patient fall…). */
   incidentTypes: string[];
+  /** When a shift starts and how long people have to clock in before they are Late. */
+  attendance: { shiftStart: string; graceMinutes: number };
+  /** Share of finished tasks (0–100) picked at random for someone to inspect in person. */
+  verification: { randomInspectionPercent: number };
   report: ReportTemplate;
   kpi: KpiMetricConfig[];
   pay: PayRules;
@@ -195,6 +204,37 @@ export type TaskStatus =
   | "completed"
   | "cancelled";
 
+/** How finished work is checked before it counts as completed. */
+export type VerificationLevel = "automatic" | "remote" | "physical";
+
+/** Who did the work and who handed it in. */
+export type CompletionMode = "self" | "on_behalf" | "supervisor_did";
+
+/** The accountability trail for a finished task. */
+export interface CompletionRecord {
+  mode: CompletionMode;
+  executorId: string;
+  executorName: string;
+  executorRole: "worker" | "supervisor";
+  submittedById: string;
+  submittedByName: string;
+  submittedAt: string;
+  /** Why the supervisor stepped in (on_behalf / supervisor_did). */
+  reason?: string;
+  approvedById?: string;
+  approvedByName?: string;
+  approvedAt?: string;
+}
+
+/** A site visit to check finished work. Required for physical tasks, and for a random sample of others. */
+export interface Inspection {
+  reason: "physical" | "random";
+  inspectorName?: string;
+  doneAt?: string;
+  result?: "passed" | "failed";
+  note?: string;
+}
+
 export type TaskPriority = "low" | "normal" | "high" | "urgent";
 
 /** Was the update sent from inside the location's geofence? Worked out by the mobile app / server. */
@@ -243,6 +283,9 @@ export interface OperationalTask {
   priority: TaskPriority;
   requiresReview: boolean;
   requiresEvidence: boolean;
+  verification?: VerificationLevel;
+  completion?: CompletionRecord;
+  inspection?: Inspection;
   startsAt: string;
   dueAt: string;
   checklist: ChecklistItem[];
@@ -281,9 +324,20 @@ export type ReportAnswer = string | number | boolean;
 
 export type AttendanceStatus = "present" | "late" | "absent";
 
+/** How the attendance was recorded. */
+export type AttendanceSource = "self" | "id_card" | "manual";
+
 export interface AttendanceMark {
   workerId: string;
+  /** Arrival: on time, late or absent. Leaving shows as "clocked out" via clockOut. */
   status: AttendanceStatus;
+  clockIn?: string;
+  clockOut?: string;
+  source?: AttendanceSource;
+  /** Manual entries only: why it could not be recorded normally, and the proof. */
+  reason?: string;
+  evidence?: string[];
+  markedBy?: string;
 }
 
 export interface DailyReport {

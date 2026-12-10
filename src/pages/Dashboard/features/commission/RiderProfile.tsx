@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, Check, CircleHelp, X } from "lucide-react";
-import { KPI_META, naira, percent } from "@/api/commission/calc";
+import { KPI_META, naira, percent, planMax } from "@/api/commission/calc";
 import { CURRENT_CYCLE, PAYMENT_HISTORY, PREVIOUS_CYCLE, SUPERVISORS, TASKS, policyFor } from "@/api/commission/sampleData";
 import type { RiderTask } from "@/api/commission/types";
 import { statementTotal, useCommission } from "./store";
@@ -44,7 +44,7 @@ export default function RiderProfile() {
   return (
     <div className="space-y-5">
       <Link to={`${BASE}/riders`} className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-[#1658E5]">
-        <ArrowLeft className="h-4 w-4" /> All riders and drivers
+        <ArrowLeft className="h-4 w-4" /> All people
       </Link>
 
       <Panel bodyClassName="p-5">
@@ -74,8 +74,8 @@ export default function RiderProfile() {
           <div className="flex items-end justify-between gap-4">
             <Money value={e.pay.total} className="text-4xl font-semibold text-gray-900" />
             <div className="text-right text-xs text-gray-500">
-              <div>{naira(e.pay.commission)} of {naira(policy.commissionPool)} commission</div>
-              <div>Pool used: {percent(e.pay.commission / policy.commissionPool)}</div>
+              <div>{naira(e.pay.commission)} of {naira(planMax(policy.amounts))} commission</div>
+              <div>Earned so far: {percent(e.score / 100)}</div>
             </div>
           </div>
           <div className="mt-4">
@@ -125,14 +125,14 @@ export default function RiderProfile() {
                 <tr key={l.key}>
                   <td className="py-3 pr-3">
                     <span className="inline-flex items-center gap-2 font-medium text-gray-900"><KpiGlyph k={l.key} />{KPI_META[l.key].short}</span>
-                    <span className="block text-[11px] text-gray-400">{l.weight}% of the pool · {naira(l.max)} available</span>
+                    <span className="block text-[11px] text-gray-400">up to {naira(l.configured)} a week</span>
                   </td>
                   <td className="py-3 pr-3 text-xs text-gray-600">{l.explain}</td>
                   <td className="py-3 pr-3">
                     <span className="font-outfit font-semibold tabular-nums">{percent(l.rate)}</span>
                     <div className="mt-1 h-1.5 w-24 overflow-hidden rounded bg-gray-100"><div className="h-full rounded" style={{ width: `${l.creditedRate * 100}%`, background: KPI_META[l.key].color }} /></div>
                   </td>
-                  <td className="py-3 pr-3 text-xs tabular-nums text-gray-600">{naira(l.max)} × {percent(l.creditedRate)} <span className="text-gray-400">· {l.points.toFixed(0)} of {l.effectiveWeight.toFixed(0)} points</span></td>
+                  <td className="py-3 pr-3 text-xs tabular-nums text-gray-600">{naira(l.max)} × {percent(l.creditedRate)} </td>
                   <td className="py-3 text-right"><Money value={l.earned} className="font-semibold text-gray-900" /></td>
                 </tr>
               ))}
@@ -155,12 +155,12 @@ export default function RiderProfile() {
       </div>
 
       {tab === "tasks" && (
-        <Panel bodyClassName="p-0" title="Recent tasks" subtitle="Only verified tasks earn commission" actions={
-          <div role="group" aria-label="Filter tasks" className="inline-flex rounded-lg bg-gray-100 p-0.5 text-xs font-medium">
+        <Panel bodyClassName="p-0" title="Recent tasks" subtitle="Only verified tasks earn commission. These come from Manage tasks." actions={
+          <div className="flex flex-wrap items-center gap-2"><Link to="/dashboard/field-reps/create-tasks" className="text-xs font-medium text-[#1658E5] hover:underline">Give {rider.name.split(" ")[0]} a task</Link><div role="group" aria-label="Filter tasks" className="inline-flex rounded-lg bg-gray-100 p-0.5 text-xs font-medium">
             {([["all", "All"], ["original", "Assigned"], ["additional", "Additional"], ["attention", "Needs a look"]] as const).map(([k, l]) => (
               <button key={k} type="button" aria-pressed={taskFilter === k} onClick={() => setTaskFilter(k)} className={`rounded-md px-2.5 py-1 ${taskFilter === k ? "bg-white text-gray-900 shadow-sm" : "text-gray-500"}`}>{l}</button>
             ))}
-          </div>
+          </div></div>
         }>
           {tasks.length === 0 ? <Empty title="No tasks match this filter" /> : (
             <div className="overflow-x-auto">

@@ -3,7 +3,9 @@ import { Link } from "react-router-dom";
 import { ArrowRight, Inbox } from "lucide-react";
 import { MapPin } from "lucide-react";
 import { SITE_LABEL } from "@/api/supervisor-kpi/site";
-import type { AttendanceStatus, IncidentSeverity, IncidentStatus, PaymentStatus, ReportReviewStatus, SiteCheck, SupervisorStatus, TaskPriority, TaskStatus } from "@/api/supervisor-kpi/types";
+import { VERIFICATION } from "@/api/supervisor-kpi/accountability";
+import type { AttendanceDisplay } from "@/api/supervisor-kpi/attendance";
+import type { AttendanceSource, AttendanceStatus, VerificationLevel, IncidentSeverity, IncidentStatus, PaymentStatus, ReportReviewStatus, SiteCheck, SupervisorStatus, TaskPriority, TaskStatus } from "@/api/supervisor-kpi/types";
 import { useWorkforce } from "./store";
 
 export const BASE = "/dashboard/workforce-supervisor";
@@ -81,7 +83,7 @@ export const TASK_STATUS: Record<TaskStatus, { label: string; tone: keyof typeof
   assigned: { label: "Assigned", tone: "gray" },
   in_progress: { label: "In progress", tone: "blue" },
   on_hold: { label: "On hold", tone: "amber" },
-  under_review: { label: "Under review", tone: "purple" },
+  under_review: { label: "Pending verification", tone: "purple" },
   rework: { label: "Rework", tone: "red" },
   completed: { label: "Completed", tone: "green" },
   cancelled: { label: "Cancelled", tone: "gray" },
@@ -261,3 +263,19 @@ export const ATTENDANCE: Record<AttendanceStatus, { label: string; tone: keyof t
 export const AttendancePill = ({ status }: { status: AttendanceStatus }) => (
   <Pill tone={ATTENDANCE[status].tone}>{ATTENDANCE[status].label}</Pill>
 );
+
+const DISPLAY: Record<AttendanceDisplay, { label: string; tone: keyof typeof TONES }> = {
+  ...ATTENDANCE,
+  clocked_out: { label: "Clocked out", tone: "gray" },
+};
+export const AttendanceDisplayPill = ({ status }: { status: AttendanceDisplay }) => (
+  <Pill tone={DISPLAY[status].tone}>{DISPLAY[status].label}</Pill>
+);
+
+export const SOURCE_LABEL: Record<AttendanceSource, string> = { self: "Own phone", id_card: "ID card scan", manual: "Manual entry" };
+
+export const VerificationPill = ({ level }: { level: VerificationLevel }) => (
+  <Pill tone={level === "automatic" ? "blue" : level === "remote" ? "purple" : "amber"}>{VERIFICATION[level].short} check</Pill>
+);
+
+export const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });

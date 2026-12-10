@@ -1,10 +1,12 @@
 import React, { useState } from "react";
 import { toast } from "sonner";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { approvalBlocker, autoCheck, COMPLETION_MODE, inspectionReason, VERIFICATION, verificationOf } from "@/api/supervisor-kpi/accountability";
 import { planningScore } from "@/api/supervisor-kpi/kpi";
+import type { CompletionMode } from "@/api/supervisor-kpi/types";
 import { useWorkforce } from "./store";
 import { useConfirm } from "./Confirm";
-import { SiteBadge, Field, Panel, PriorityPill, Pill, ProgressBar, TaskStatusPill, areaCls, btnDanger, btnGhost, btnPrimary, fmtDateTime, inputCls, lower, useTerms } from "./ui";
+import { SiteBadge, Field, Panel, PriorityPill, Pill, ProgressBar, TaskStatusPill, VerificationPill, areaCls, btnDanger, btnGhost, btnPrimary, fmtDateTime, inputCls, lower, useTerms } from "./ui";
 
 const TaskDetail: React.FC<{ taskId: string | null; onClose: () => void }> = ({ taskId, onClose }) => {
   const w = useWorkforce();
@@ -16,6 +18,10 @@ const TaskDetail: React.FC<{ taskId: string | null; onClose: () => void }> = ({ 
   const [evidence, setEvidence] = useState("");
   const [approved, setApproved] = useState("");
   const [reason, setReason] = useState("");
+  const [mode, setMode] = useState<CompletionMode>("on_behalf");
+  const [why, setWhy] = useState("");
+  const [inspNote, setInspNote] = useState("");
+  const [refused, setRefused] = useState("");
 
   if (!task) return <Sheet open={false}><SheetContent /></Sheet>;
   const sup = w.supervisors.find((s) => s.id === task.supervisorId);
@@ -27,6 +33,17 @@ const TaskDetail: React.FC<{ taskId: string | null; onClose: () => void }> = ({ 
   const incN = Number(inc);
   const plan = planningScore(task);
   const approvedN = approved === "" ? task.submittedOutput : Number(approved);
+  const level = verificationOf(task);
+  const check = autoCheck(task);
+  const visit = inspectionReason(task, w.config.verification.randomInspectionPercent);
+  const needsVisit = !!visit && !["passed"].includes(task.inspection?.result ?? "");
+  const blocked = approvalBlocker(task, { id: "admin", name: "Admin" }, w.config.permissions.reviewOwnTasks);
+  const c = task.completion;
+  const submit = () => {
+    const out = w.submitForReview(task.id, { mode, reason: why.trim() || undefined });
+    toast[out === "approved" ? "success" : "message"](out === "approved" ? "Passed the automatic check and completed" : "Sent for verification");
+    setWhy("");
+  };
 
   const log = () => {
     w.logProgress(task.id, incN, note.trim(), evidence.trim() ? [evidence.trim()] : []);
@@ -56,8 +73,44 @@ const TaskDetail: React.FC<{ taskId: string | null; onClose: () => void }> = ({ 
             <div><dt className="text-gray-500">Due</dt><dd className={`font-medium ${overdue ? "text-red-600" : "text-gray-800"}`}>{fmtDateTime(task.dueAt)}</dd></div>
             <div className="col-span-2"><dt className="text-gray-500">{T.workers}</dt><dd className="font-medium text-gray-800">{team.join(", ") || "None assigned"}</dd></div>
             <div><dt className="text-gray-500">Planning checklist</dt><dd className="font-medium text-gray-800">{plan.toFixed(0)}% complete</dd></div>
-            <div><dt className="text-gray-500">Review</dt><dd className="font-medium text-gray-800">{task.requiresReview ? "Required" : "Not required"}</dd></div>
+            <div><dt className="text-gray-500">Checked by</dt><dd className="font-medium text-gray-800"><VerificationPill level={level} /></dd></div>
           </dl>
+
+          {c && (
+            <Panel title="Who did what" subtitle={COMPLETION_MODE[c.mode].label} bodyClassName="space-y-2 p-3 text-xs">
+              <dl className="grid grid-cols-3 gap-3">
+                <div><dt className="text-gray-500">Did the work</dt><dd className="font-medium text-gray-800">{c.executorName}<span className="block text-[11px] font-normal text-gray-400">{c.executorRole === "supervisor" ? "Supervisor" : "Worker"}</span></dd></div>
+                <div><dt className="text-gray-500">Handed it in</dt><dd className="font-medium text-gray-800">{c.submittedByName}<span className="block text-[11px] font-normal text-gray-400">{fmtDateTime(c.submittedAt)}</span></dd></div>
+                <div><dt className="text-gray-500">Approved by</dt><dd className="font-medium text-gray-800">{c.approvedByName ?? "Not yet"}{c.approvedAt && <span className="block text-[11px] font-normal text-gray-400">{fmtDateTime(c.approvedAt)}</span>}</dd></div>
+              </dl>
+              {c.reason && <p className="rounded-lg bg-amber-50 px-3 py-2 text-amber-800">Why: {c.reason}</p>}
+              {c.mode === "supervisor_did" && <p className="text-gray-500">This counts as the supervisor&apos;s work and is left out of the team&apos;s performance.</p>}
+            </Panel>
+          )}
+
+          <Panel title="Verification" subtitle={VERIFICATION[level].description} bodyClassName="space-y-2 p-3 text-xs">
+            {level === "automatic" && (
+              check.passed ? <p className="text-emerald-700">All automatic checks pass.</p> : (
+                <ul className="list-disc space-y-0.5 pl-4 text-amber-800">{check.failures.map((f) => <li key={f}>{f}</li>)}</ul>
+              )
+            )}
+            {visit && (
+              <div className="space-y-2 rounded-lg bg-gray-50 p-2.5">
+                <p className="font-medium text-gray-800">{visit === "physical" ? "A site inspection is required." : "Picked for a random site inspection."}</p>
+                {task.inspection?.result ? (
+                  <p className={task.inspection.result === "passed" ? "text-emerald-700" : "text-red-600"}>
+                    {task.inspection.result === "passed" ? "Passed" : "Failed"} · {task.inspection.inspectorName} · {task.inspection.doneAt && fmtDateTime(task.inspection.doneAt)}{task.inspection.note ? ` — ${task.inspection.note}` : ""}
+                  </p>
+                ) : ["under_review", "completed"].includes(task.status) ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input className={`${inputCls} max-w-xs`} placeholder="What did you find?" value={inspNote} onChange={(e) => setInspNote(e.target.value)} />
+                    <button className={btnPrimary} onClick={() => { w.recordInspection(task.id, "passed", inspNote.trim()); setInspNote(""); }}>Passed</button>
+                    <button className={btnDanger} disabled={!inspNote.trim()} onClick={() => { w.recordInspection(task.id, "failed", inspNote.trim()); setInspNote(""); }}>Failed</button>
+                  </div>
+                ) : <p className="text-gray-500">Record the result once the work is handed in.</p>}
+              </div>
+            )}
+          </Panel>
 
           <div>
             <div className="mb-1 flex justify-between text-xs"><span className="font-medium text-gray-700">Output</span><span className="text-gray-500">{task.submittedOutput} / {task.targetQuantity} {task.unit} ({Math.round(pct)}%)</span></div>
@@ -91,20 +144,36 @@ const TaskDetail: React.FC<{ taskId: string | null; onClose: () => void }> = ({ 
 
           {task.status === "under_review" && (
             <Panel title="Review submitted work" bodyClassName="space-y-3 p-3">
-              <p className="text-xs text-gray-500">{sup?.name} submitted {task.submittedOutput} {task.unit}. Enter how much you accept.</p>
+              <p className="text-xs text-gray-500">{c?.submittedByName ?? sup?.name} handed in {task.submittedOutput} {task.unit}. Enter how much you accept.</p>
+              {blocked && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">{blocked}</p>}
+              {needsVisit && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">Record the site inspection above before approving.</p>}
+              {refused && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{refused}</p>}
               <div className="grid gap-3 sm:grid-cols-[130px_1fr]">
                 <Field label={`Accepted (${task.unit})`}><input type="number" min={0} max={task.submittedOutput} className={inputCls} value={approved} placeholder={String(task.submittedOutput)} onChange={(e) => setApproved(e.target.value)} /></Field>
                 <Field label="Note / rework reason"><textarea rows={1} className={areaCls} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
               </div>
               <div className="flex flex-wrap gap-2">
-                <button className={btnPrimary} disabled={!(approvedN >= 0 && approvedN <= task.submittedOutput)} onClick={() => { w.reviewTask(task.id, approvedN, reason.trim()); toast.success("Accepted and completed"); setApproved(""); setReason(""); }}>Accept &amp; complete</button>
+                <button className={btnPrimary} disabled={!(approvedN >= 0 && approvedN <= task.submittedOutput) || needsVisit || !!blocked || task.inspection?.result === "failed"} onClick={() => { const no = w.reviewTask(task.id, approvedN, reason.trim()); if (no) { setRefused(no); return; } setRefused(""); toast.success("Verified and completed"); setApproved(""); setReason(""); }}>Verify &amp; complete</button>
                 <button className={btnDanger} disabled={!reason.trim()} onClick={() => { w.returnTask(task.id, reason.trim()); toast("Returned for rework"); setReason(""); }}>Return for rework</button>
               </div>
             </Panel>
           )}
 
+          {working && task.submittedOutput > 0 && (
+            <Panel title="Hand in as finished" subtitle="Handing in is not approval. It goes to verification first." bodyClassName="space-y-3 p-3">
+              <Field label="Who did the work?">
+                <select className={inputCls} value={mode} onChange={(e) => setMode(e.target.value as CompletionMode)}>
+                  <option value="on_behalf">{COMPLETION_MODE.on_behalf.label}</option>
+                  <option value="supervisor_did">{COMPLETION_MODE.supervisor_did.label}</option>
+                </select>
+              </Field>
+              <p className="text-xs text-gray-500">{COMPLETION_MODE[mode].help}</p>
+              <Field label="Why was this needed?" required hint="For example: phone damaged, no network, worker off sick."><input className={inputCls} value={why} onChange={(e) => setWhy(e.target.value)} /></Field>
+              <button className={btnPrimary} disabled={why.trim().length < 5} onClick={submit}>Hand in for verification</button>
+            </Panel>
+          )}
+
           <div className="flex flex-wrap gap-2 border-t border-gray-100 pt-3">
-            {working && task.submittedOutput > 0 && <button className={btnGhost} onClick={() => w.submitForReview(task.id)}>{task.requiresReview ? "Submit for review" : "Mark complete"}</button>}
             {working && <button className={btnGhost} onClick={() => w.setTaskStatus(task.id, "on_hold")}>Put on hold</button>}
             {task.status === "on_hold" && <button className={btnPrimary} onClick={() => w.setTaskStatus(task.id, "in_progress")}>Resume</button>}
             {["completed", "cancelled"].includes(task.status) && <button className={btnGhost} onClick={() => w.setTaskStatus(task.id, "in_progress")}>Reopen</button>}

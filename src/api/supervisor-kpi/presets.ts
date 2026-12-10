@@ -1,9 +1,11 @@
 import { ymd } from "./dates";
+import { arrivalStatus, DEFAULT_SHIFT } from "./attendance";
 import { SYSTEM_METRICS } from "./kpi";
 import type {
   ChecklistItem,
   DailyReport,
   AttendanceMark,
+  CompletionRecord,
   Incident,
   IncidentSeverity,
   IncidentStatus,
@@ -39,7 +41,8 @@ export interface IndustryPreset {
   units: string[];
   templates: TemplateSeed[];
   fields: FieldSeed[];
-  weights: Record<SystemMetricKey, number>;
+  /** Measures not listed start switched off. */
+  weights: Partial<Record<SystemMetricKey, number>>;
   /** KPIs fed by this industry's rating, yes/no or number report questions. */
   fieldMetrics?: { fieldLabel: string; label: string; weight: number; direction?: "higher" | "lower"; target?: number }[];
   incidentTypes: string[];
@@ -351,8 +354,8 @@ export function buildIndustryConfig(
     id: `sys_${k}`,
     label: SYSTEM_METRICS[k].label,
     description: SYSTEM_METRICS[k].description,
-    weight: p.weights[k],
-    enabled: p.weights[k] > 0,
+    weight: p.weights[k] ?? 0,
+    enabled: (p.weights[k] ?? 0) > 0,
     source: "system",
     systemKey: k,
   }));
@@ -378,6 +381,8 @@ export function buildIndustryConfig(
       currency: { code: currency },
       units: p.units,
       incidentTypes: [...p.incidentTypes],
+      attendance: { ...DEFAULT_SHIFT },
+      verification: { randomInspectionPercent: 10 },
       report: {
         includeAttendance: true,
         requiredDays: key === "retail" || key === "healthcare" || key === "facilities" ? EVERY_DAY : key === "construction" ? WEEKDAYS_MON_SAT : WEEKDAYS_MON_FRI,
@@ -520,6 +525,33 @@ export function buildSampleData(
     mk(2, s[5 % s.length], { status: "rework", submitted: 0.8, reviewed: 1, approved: 0.7, rework: 1, startDay: -3, dueDay: 1 }),
   ];
 
+  // A seventh task: the supervisor did it themselves, so someone else has to approve it.
+  tasks.push(mk(1, s[0], { status: "completed", submitted: 1, reviewed: 1, approved: 0.95, startDay: -5, dueDay: -1, completedDay: -2 }));
+
+  const named = (i: number) => {
+    const t = tasks[i];
+    const worker = workers.find((x) => x.id === t.workerIds[0]);
+    const sup = supervisors.find((x) => x.id === t.supervisorId)!;
+    return { t, worker, sup };
+  };
+  const trail = (i: number, mode: CompletionRecord["mode"], approvedBy?: string, reason?: string) => {
+    const { t, worker, sup } = named(i);
+    const doer = mode === "supervisor_did" ? { id: sup.id, name: sup.name, role: "supervisor" as const } : { id: worker?.id ?? sup.id, name: worker?.name ?? sup.name, role: "worker" as const };
+    const by = mode === "self" ? doer : { id: sup.id, name: sup.name };
+    t.completion = {
+      mode, executorId: doer.id, executorName: doer.name, executorRole: doer.role,
+      submittedById: by.id, submittedByName: by.name, submittedAt: t.completedAt ?? at(-1, 16), reason,
+      ...(approvedBy ? { approvedById: "admin", approvedByName: approvedBy, approvedAt: t.completedAt ?? at(-1, 17) } : {}),
+    };
+  };
+  trail(1, "on_behalf", undefined, "Worker's phone screen is broken");
+  trail(4, "self", "Admin");
+  trail(5, "self");
+  trail(6, "supervisor_did", "Operations Manager", "Worker was off sick; supervisor did the job");
+  tasks[4].verification = "physical";
+  tasks[4].inspection = { reason: "physical", inspectorName: named(4).sup.name, doneAt: at(-3, 16), result: "passed", note: "Work matches the specification." };
+  tasks[6].verification = "remote";
+
   const reports: DailyReport[] = [];
   const plan: [number, number[]][] = [[0, [0, -1, -2, -3, -4]], [1, [-1, -2, -4]], [2, [0, -1]]];
   for (const [supIdx, days] of plan) {
@@ -534,10 +566,21 @@ export function buildSampleData(
       const teamIds = teamOf(sup.id);
       const team = teamIds.length;
       const absent = i % 3 === 1 ? 1 : 0;
-      const attendance: AttendanceMark[] = teamIds.map((workerId, k) => ({
-        workerId,
-        status: k < absent ? "absent" : k === team - 1 && i % 4 === 2 ? "late" : "present",
-      }));
+      const day = dateOnly(off);
+      const attendance: AttendanceMark[] = teamIds.map((workerId, k) => {
+        const isAbsent = k < absent;
+        const isLate = !isAbsent && k === team - 1 && i % 4 === 2;
+        const clockIn = isAbsent ? undefined : new Date(`${day}T${isLate ? "08:41" : k % 2 ? "07:52" : "08:03"}:00`).toISOString();
+        const manual = !isAbsent && !isLate && i % 5 === 3 && k === 1;
+        return {
+          workerId,
+          status: isAbsent ? "absent" : (arrivalStatus(clockIn, day, DEFAULT_SHIFT) as "present" | "late"),
+          clockIn,
+          clockOut: !isAbsent && off < 0 ? new Date(`${day}T17:05:00`).toISOString() : undefined,
+          source: isAbsent ? undefined : manual ? "manual" : k % 3 === 0 ? "id_card" : "self",
+          ...(manual ? { reason: "Phone battery died at the gate", evidence: ["photo-gate.jpg"], markedBy: sup.name } : {}),
+        };
+      });
       const offSite = supIdx === 1 && off === -2;
       reports.push({
         id: uid("rpt"), supervisorId: sup.id, locationId: sup.locationIds[0], reportDate: dateOnly(off),

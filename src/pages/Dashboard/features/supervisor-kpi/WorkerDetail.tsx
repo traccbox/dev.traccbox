@@ -1,6 +1,7 @@
 import React from "react";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
+import { creditedTo } from "@/api/supervisor-kpi/accountability";
 import { tasksOfWorker, workerAttendance } from "@/api/supervisor-kpi/workers";
 import { useWorkforce } from "./store";
 import { AttendancePill, Avatar, BASE, Empty, Panel, ProgressBar, StatTile, TaskStatusPill, cap, fmtDate, lower, useTerms } from "./ui";
@@ -15,7 +16,10 @@ const WorkerDetail: React.FC = () => {
     return <Panel bodyClassName="p-0"><Empty title={`${cap(T.worker)} not found`} action={{ label: `All ${lower(T.workers)}`, to: `${BASE}/workers` }} /></Panel>;
   }
   const att = workerAttendance(worker.id, w.reports);
-  const tasks = tasksOfWorker(worker.id, w.tasks);
+  const onTeam = tasksOfWorker(worker.id, w.tasks);
+  // Jobs the supervisor did themselves are not this person's work.
+  const tasks = onTeam.filter((t) => creditedTo(worker.id, t));
+  const supervisorDid = onTeam.length - tasks.length;
   const sup = w.supervisors.find((s) => s.id === worker.supervisorId);
   const loc = w.locations.find((l) => l.id === worker.locationId);
   const done = tasks.filter((t) => t.status === "completed").length;
@@ -38,7 +42,7 @@ const WorkerDetail: React.FC = () => {
         <StatTile label="Attendance" value={att.rate === null ? "—" : `${Math.round(att.rate)}%`} tone={att.rate === null ? "default" : att.rate >= 90 ? "good" : att.rate >= 75 ? "warn" : "bad"} hint={att.days ? `${att.present + att.late} of ${att.days} marked days` : "No roster yet"} />
         <StatTile label="Late" value={att.late} tone={att.late > 2 ? "warn" : "default"} />
         <StatTile label="Absent" value={att.absent} tone={att.absent > 1 ? "bad" : "default"} />
-        <StatTile label={`${cap(T.tasks)} done`} value={`${done}/${tasks.length}`} hint="Where they were on the team" />
+        <StatTile label={`${cap(T.tasks)} done`} value={`${done}/${tasks.length}`} hint={supervisorDid ? `${supervisorDid} done by the supervisor, not counted` : "Where they were on the team"} />
       </div>
 
       <div className="grid gap-5 lg:grid-cols-2">

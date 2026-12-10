@@ -6,6 +6,7 @@ import { periodLabel, ymd } from "@/api/supervisor-kpi/dates";
 import { routinesDue } from "@/api/supervisor-kpi/routines";
 import { planningScore } from "@/api/supervisor-kpi/kpi";
 import { useWorkforce } from "./store";
+import AttendanceToday from "./AttendanceToday";
 import { BASE, Empty, Panel, ScoreBadge, StatTile, cap, lower, useTerms } from "./ui";
 
 const ACTIVE = ["assigned", "in_progress", "rework", "on_hold"];
@@ -102,6 +103,8 @@ const Overview: React.FC = () => {
           to={`${BASE}/reports`}
         />
       </div>
+
+      <AttendanceToday />
 
       <div className="grid gap-5 lg:grid-cols-3">
         <Panel title="Needs attention" className="lg:col-span-2" bodyClassName="p-0">

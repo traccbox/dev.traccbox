@@ -2,7 +2,7 @@ import type {
   EligibilityRules,
   KpiInputs,
   KpiKey,
-  KpiWeights,
+  KpiAmounts,
   NaRule,
   PayPolicy,
 } from "./types";
@@ -36,24 +36,23 @@ export function achievementRates(i: KpiInputs): Record<KpiKey, number | null> {
 
 export interface KpiLine {
   key: KpiKey;
-  weight: number; // configured weight
-  effectiveWeight: number; // after sharing out the weight of any "not applicable" KPI
-  max: number; // most commission this KPI can pay
-  rate: number | null; // null = nothing to measure
+  max: number; // most this measure can pay; 0 when it is off or skipped
+  configured: number; // the amount set in the plan
+  rate: number | null; // null = nothing to count
   creditedRate: number; // the rate actually paid on
   earned: number;
-  points: number; // out of `effectiveWeight`
   explain: string;
 }
 
 export interface CommissionResult {
   lines: KpiLine[];
-  pool: number;
+  pool: number; // the most commission available this week, after any skipped measures
   commission: number;
-  score: number; // 0–100, sum of points
+  score: number; // 0–100: how much of the available commission was earned
 }
 
-export const weightsTotal = (w: KpiWeights) => KPI_KEYS.reduce((s, k) => s + (Number(w[k]) || 0), 0);
+/** The most commission a plan can pay in a cycle: simply the sum of its amounts. */
+export const planMax = (amounts: KpiAmounts) => KPI_KEYS.reduce((s, k) => s + (Number(amounts[k]) || 0), 0);
 
 export function describeKpi(key: KpiKey, i: KpiInputs): string {
   switch (key) {
@@ -68,54 +67,40 @@ export function describeKpi(key: KpiKey, i: KpiInputs): string {
   }
 }
 
+/**
+ * Commission is the sum, over the measures, of (amount set for it) × (how much
+ * of it the rider achieved). There is no 100% rule. A measure with nothing to
+ * count follows the plan's rule: skip it, pay it in full, or pay nothing.
+ */
 export function computeCommission(
-  policy: Pick<PayPolicy, "commissionPool" | "weights" | "naRule">,
+  policy: Pick<PayPolicy, "amounts" | "naRule">,
   inputs: KpiInputs,
 ): CommissionResult {
   const rates = achievementRates(inputs);
-  const rule: NaRule = policy.naRule;
-  const applicableWeight = KPI_KEYS.filter((k) => rates[k] !== null).reduce((s, k) => s + policy.weights[k], 0);
-  const totalWeight = weightsTotal(policy.weights) || 100;
-
   const lines: KpiLine[] = KPI_KEYS.map((key) => {
-    const weight = policy.weights[key];
+    const configured = Math.max(0, Number(policy.amounts[key]) || 0);
     const rate = rates[key];
-    let effectiveWeight = weight;
+    let max = configured;
     let creditedRate = rate ?? 0;
     let explain = describeKpi(key, inputs);
-
-    if (rate === null) {
-      if (rule === "redistribute") {
-        effectiveWeight = 0;
-        explain = "Nothing to measure yet. Its weight is shared across the other KPIs.";
-      } else if (rule === "full") {
+    if (configured === 0) {
+      explain = "Not part of this pay plan.";
+    } else if (rate === null) {
+      if (policy.naRule === "skip") {
+        max = 0;
+        explain = "Nothing to count yet, so it is left out this week.";
+      } else if (policy.naRule === "full") {
         creditedRate = 1;
-        explain = "Nothing to measure yet. Credited in full under this policy.";
+        explain = "Nothing to count yet. Paid in full under this plan.";
       } else {
-        explain = "Nothing to measure yet. Credited as zero under this policy.";
+        explain = "Nothing to count yet. Paid as zero under this plan.";
       }
-    } else if (rule === "redistribute" && applicableWeight > 0) {
-      effectiveWeight = (weight / applicableWeight) * totalWeight;
     }
-
-    const max = Math.round((policy.commissionPool * effectiveWeight) / totalWeight);
-    const earned = Math.round(max * creditedRate);
-    return {
-      key,
-      weight,
-      effectiveWeight,
-      max,
-      rate,
-      creditedRate,
-      earned,
-      points: (creditedRate * effectiveWeight * 100) / totalWeight,
-      explain,
-    };
+    return { key, max, configured, rate, creditedRate, earned: Math.round(max * creditedRate), explain };
   });
-
   const commission = lines.reduce((s, l) => s + l.earned, 0);
-  const score = lines.reduce((s, l) => s + l.points, 0);
-  return { lines, pool: policy.commissionPool, commission, score };
+  const pool = lines.reduce((s, l) => s + l.max, 0);
+  return { lines, pool, commission, score: pool > 0 ? (commission * 100) / pool : 0 };
 }
 
 // ─── Standard bonus ─────────────────────────────────────────────────────────
@@ -202,26 +187,6 @@ export function evaluateRider(
     other: 0,
   });
   return { ...result, eligibility, pay };
-}
-
-// ─── Weights helper ─────────────────────────────────────────────────────────
-
-/** Rescale to exactly 100 using largest-remainder rounding. */
-export function rebalanceWeights(w: KpiWeights): KpiWeights {
-  const total = weightsTotal(w);
-  const raw = KPI_KEYS.map((k) => (total > 0 ? (w[k] / total) * 100 : 25));
-  const floors = raw.map(Math.floor);
-  let left = 100 - floors.reduce((s, x) => s + x, 0);
-  raw
-    .map((r, i) => ({ i, rem: r - floors[i] }))
-    .sort((a, b) => b.rem - a.rem)
-    .forEach(({ i }) => {
-      if (left > 0) {
-        floors[i] += 1;
-        left -= 1;
-      }
-    });
-  return Object.fromEntries(KPI_KEYS.map((k, i) => [k, floors[i]])) as KpiWeights;
 }
 
 // ─── Formatting ─────────────────────────────────────────────────────────────

@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import type { TaskPriority } from "@/api/supervisor-kpi/types";
+import { defaultVerification } from "@/api/supervisor-kpi/accountability";
+import type { TaskPriority, VerificationLevel } from "@/api/supervisor-kpi/types";
+import VerificationPicker from "./VerificationPicker";
 import { useWorkforce } from "./store";
 import { useLocationOptions } from "./useWorkAreas";
 import { Field, Toggle, areaCls, btnGhost, btnPrimary, cap, inputCls, lower, toLocalInput, useTerms } from "./ui";
@@ -12,7 +14,7 @@ const initial = () => {
   const due = new Date(start); due.setDate(due.getDate() + 3); due.setHours(17);
   return {
     templateId: "", title: "", description: "", supervisorId: "", locationId: "", workerIds: [] as string[], unit: "", target: "",
-    priority: "normal" as TaskPriority, startsAt: iso(start), dueAt: iso(due), requiresReview: true, requiresEvidence: false, checklist: "",
+    priority: "normal" as TaskPriority, startsAt: iso(start), dueAt: iso(due), requiresReview: true, requiresEvidence: false, verification: "remote" as VerificationLevel, checklist: "",
   };
 };
 
@@ -36,7 +38,7 @@ const TaskSheet: React.FC<{ open: boolean; onClose: () => void; presetSupervisor
   const pickTemplate = (id: string) => {
     const tpl = templates.find((x) => x.id === id);
     setF(tpl
-      ? { ...f, templateId: id, title: f.title || tpl.name, unit: tpl.unit, target: tpl.defaultTarget ? String(tpl.defaultTarget) : f.target, requiresReview: tpl.requiresReview, requiresEvidence: tpl.requiresEvidence, checklist: tpl.checklist.join("\n") }
+      ? { ...f, templateId: id, title: f.title || tpl.name, unit: tpl.unit, target: tpl.defaultTarget ? String(tpl.defaultTarget) : f.target, requiresReview: tpl.requiresReview, requiresEvidence: tpl.requiresEvidence, verification: tpl.verification ?? defaultVerification(tpl), checklist: tpl.checklist.join("\n") }
       : { ...f, templateId: "" });
   };
   const pickSupervisor = (id: string) => {
@@ -58,7 +60,7 @@ const TaskSheet: React.FC<{ open: boolean; onClose: () => void; presetSupervisor
     const t = addTask({
       title: f.title.trim(), description: f.description.trim(), templateId: f.templateId || undefined, locationId: f.locationId,
       supervisorId: f.supervisorId, workerIds: f.workerIds, unit: f.unit.trim(), targetQuantity: Number(f.target), priority: f.priority,
-      requiresReview: f.requiresReview, requiresEvidence: f.requiresEvidence, startsAt: new Date(f.startsAt).toISOString(),
+      requiresReview: f.requiresReview, requiresEvidence: f.requiresEvidence, verification: f.verification, startsAt: new Date(f.startsAt).toISOString(),
       dueAt: new Date(f.dueAt).toISOString(), checklist: f.checklist.split("\n").map((x) => x.trim()).filter(Boolean),
     });
     toast.success(`${t.code} assigned to ${sup?.name}`, { description: "It appears in their mobile app immediately." });
@@ -134,6 +136,7 @@ const TaskSheet: React.FC<{ open: boolean; onClose: () => void; presetSupervisor
             <Toggle checked={f.requiresReview} onChange={(v) => setF({ ...f, requiresReview: v })} label="Needs review before it counts as done" hint="You (or a reviewer) accept the output; otherwise submitting completes it." />
             <Toggle checked={f.requiresEvidence} onChange={(v) => setF({ ...f, requiresEvidence: v })} label="Progress needs photo evidence" />
           </div>
+          <Field label="How is the finished work checked?"><VerificationPicker value={f.verification} onChange={(v) => setF({ ...f, verification: v })} /></Field>
         </div>
 
         <div className="mt-6 flex justify-end gap-2">

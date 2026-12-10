@@ -8,10 +8,10 @@
  * Everything is generated from one seeded script, so the numbers on every
  * screen agree with each other and never change between visits.
  */
-import { evaluateRider } from "./calc";
+import { evaluateRider, planMax } from "./calc";
+import type { TeamMember } from "./staff";
 import { densify, offsetMeters } from "./geo";
 import {
-  DEFAULT_WEIGHTS,
   type AuditEntry,
   type CommissionConfig,
   type KpiInputs,
@@ -65,13 +65,16 @@ const policy = (
   minVerifiedTasks: number,
 ): PayPolicy => ({
   id: `pol-${category}`,
-  category,
   name,
   baseDaily,
   standardBonus,
-  commissionPool,
-  weights: { ...DEFAULT_WEIGHTS },
-  naRule: "redistribute",
+  amounts: {
+    assigned: Math.round(commissionPool * 0.4),
+    additional: Math.round(commissionPool * 0.3),
+    route: Math.round(commissionPool * 0.2),
+    time: Math.round(commissionPool * 0.1),
+  },
+  naRule: "skip",
   eligibility: { minVerifiedTasks, minKpiScore: 60, maxConfirmedCriticalViolations: 0, minWorkingDays: 4 },
   evidence: ["otp", "photo"],
 });
@@ -79,7 +82,7 @@ const policy = (
 export const SAMPLE_CONFIG: CommissionConfig = {
   policies: [
     policy("motorcycle", "Motorcycle rider", 2500, 5000, 10000, 20),
-    policy("van", "Delivery van driver", 4500, 10000, 18000, 16),
+    policy("van", "Van driver", 4500, 10000, 18000, 16),
     policy("truck", "Truck driver", 6500, 15000, 26000, 10),
   ],
   route: { corridorMeters: 150, sustainedDeviationSeconds: 60, maxStopMinutes: 10, gpsIntervalSeconds: 20, minAccuracyMeters: 50 },
@@ -191,10 +194,14 @@ export const RIDERS: Rider[] = NAMES.map((name, i) => {
   const prev = makeCycle(id, category, skill, PREVIOUS_CYCLE.start, Math.round(30 * scale) + int(0, 4), Math.round(8 * scale) + int(0, 2), 0, 7);
   const cur = makeCycle(id, category, skill, CURRENT_CYCLE.start, Math.round(10 * scale) + int(0, 2), Math.round(3 * scale) + int(0, 1), 0.18, 3);
   TASKS[id] = [...cur.tasks, ...prev.tasks];
-  const pol = SAMPLE_CONFIG.policies.find((p) => p.category === category)!;
-  const dayPool = pol.commissionPool / 6;
+  const pol = SAMPLE_CONFIG.policies.find((p) => p.id === `pol-${category}`)!;
+  const dayPool = planMax(pol.amounts) / 6;
   return {
     id,
+    planId: `pol-${category}`,
+    bankName: ["GTBank", "Access Bank", "Zenith Bank", "UBA"][i % 4],
+    accountNumber: String(2000000000 + i * 7919123 % 800000000).padStart(10, "0"),
+    accountName: name.toUpperCase(),
     employeeId: `TB-R${String(1040 + i * 7)}`,
     name,
     phone: `+234 80${int(1, 9)} ${int(100, 999)} ${int(1000, 9999)}`,
@@ -212,7 +219,7 @@ export const RIDERS: Rider[] = NAMES.map((name, i) => {
   };
 });
 
-export const policyFor = (rider: Rider, policies = SAMPLE_CONFIG.policies) => policies.find((p) => p.category === rider.category)!;
+export const policyFor = (rider: Rider, policies = SAMPLE_CONFIG.policies) => policies.find((p) => p.id === rider.planId) ?? policies[0];
 
 // ─── Route violations ───────────────────────────────────────────────────────
 
@@ -306,20 +313,19 @@ export const VIOLATIONS: Violation[] = CASE_PLAN.map(([kind, status, ri, minsAgo
 
 const STATUS_PLAN: PaymentStatus[] = [
   "paid", "paid", "pending_approval", "awaiting_verification", "approved", "pending_approval",
-  "paid", "pending_approval", "processing", "pending_approval", "approved", "paid",
-  "pending_approval", "failed", "pending_approval", "awaiting_verification", "approved", "pending_approval",
-  "paid", "reversed", "processing", "awaiting_verification", "approved", "pending_approval",
+  "paid", "pending_approval", "approved", "pending_approval", "approved", "paid",
+  "pending_approval", "approved", "pending_approval", "awaiting_verification", "approved", "pending_approval",
+  "paid", "reversed", "approved", "awaiting_verification", "approved", "pending_approval",
 ];
-const ORDER: PaymentStatus[] = ["awaiting_verification", "pending_approval", "approved", "processing", "paid"];
+const ORDER: PaymentStatus[] = ["awaiting_verification", "pending_approval", "approved", "paid"];
 
 function history(status: PaymentStatus, endIso: string, i: number): StatusEvent[] {
   const events: StatusEvent[] = [{ status: "accumulating", by: "System", at: at(endIso, 60 * 24 * 6) }];
   const stamp = (m: number) => at(SAMPLE_NOW.toISOString(), m);
-  const reach = status === "failed" ? "processing" : status === "reversed" ? "paid" : status;
+  const reach = status === "reversed" ? "paid" : status;
   const upTo = ORDER.indexOf(reach);
-  const who = ["System", "Kemi Adebayo (Supervisor)", "Ruth Ibekwe (Finance)", "Ruth Ibekwe (Finance)", "Finance bank run"];
+  const who = ["System", "Kemi Adebayo (Supervisor)", "Ruth Ibekwe (Finance)", "Ruth Ibekwe (Finance)"];
   ORDER.slice(0, upTo + 1).forEach((s, n) => events.push({ status: s, by: who[n], at: stamp(2800 - n * 420 - i * 9) }));
-  if (status === "failed") events.push({ status, by: "Finance bank run", at: stamp(300), note: "Bank rejected the transfer: account name mismatch." });
   if (status === "reversed") events.push({ status, by: "Ruth Ibekwe (Finance)", at: stamp(180), note: "Paid twice by mistake; the second payment was reversed." });
   return events;
 }
@@ -346,7 +352,7 @@ RIDERS.forEach((rider, i) => {
     adjustments,
     status,
     history: history(status, `${PREVIOUS_CYCLE.end}T23:00:00Z`, i),
-    transactionRef: status === "paid" || status === "reversed" ? `NIBSS-${770300 + i * 13}` : undefined,
+    transactionRef: status === "paid" || status === "reversed" ? `TRF-${770300 + i * 13}` : undefined,
     preparedBy: "System",
   });
 });
@@ -386,4 +392,19 @@ export const AUDIT: AuditEntry[] = [
   { id: "au-6", at: at(SAMPLE_NOW.toISOString(), 4100), by: "Admin", action: "Policy changed", entity: "Motorcycle rider", before: "Commission pool ₦9,000", after: "Commission pool ₦10,000", reason: "Q4 incentive review." },
   { id: "au-7", at: at(SAMPLE_NOW.toISOString(), 4200), by: "Admin", action: "Policy changed", entity: "Route rules", before: "Corridor 100 m", after: "Corridor 150 m", reason: "Lagos road widths; fewer false alerts." },
   { id: "au-8", at: at(SAMPLE_NOW.toISOString(), 6000), by: "Ruth Ibekwe (Finance)", action: "Statements approved", entity: "9 statements", after: "Approved", reason: "Week 47 batch." },
+];
+
+// ─── Team list (sample) ─────────────────────────────────────────────────────
+
+/** Stand-in for the team list: every rider is a Sales Rep, plus sales reps who are not riders yet, plus other roles. */
+export const SAMPLE_TEAM: TeamMember[] = [
+  ...RIDERS.map((r) => ({ id: r.id, name: r.name, email: `${r.name.toLowerCase().replace(/[^a-z]+/g, ".")}@example.com`, phone: r.phone, role: "Sales Rep" })),
+  { id: "stf-s1", name: "Chidinma Okeke", email: "chidinma.okeke@example.com", phone: "+234 803 441 2290", role: "Sales Rep" },
+  { id: "stf-s2", name: "Tunde Bakare", email: "tunde.bakare@example.com", phone: "+234 806 120 9981", role: "Sales_Rep" },
+  { id: "stf-s3", name: "Amaka Obi", email: "amaka.obi@example.com", phone: "+234 809 515 7720", role: "Sales Rep" },
+  { id: "stf-s4", name: "Yusuf Danjuma", email: "yusuf.danjuma@example.com", phone: "+234 802 884 1003", role: "Sales" },
+  { id: "stf-h1", name: "Ruth Ibekwe", email: "ruth.ibekwe@example.com", phone: "+234 805 330 4410", role: "Finance" },
+  { id: "stf-h2", name: "Kemi Adebayo", email: "kemi.adebayo@example.com", phone: "+234 807 220 1198", role: "Supervisor" },
+  { id: "stf-h3", name: "Blessing Eze", email: "blessing.eze@example.com", phone: "+234 810 664 8821", role: "HR" },
+  { id: "stf-h4", name: "Samuel Peters", email: "samuel.peters@example.com", phone: "+234 813 902 6677", role: "Admin" },
 ];

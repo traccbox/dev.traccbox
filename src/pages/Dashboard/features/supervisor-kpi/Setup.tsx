@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Plus, Trash2, X } from "lucide-react";
+import { defaultVerification, VERIFICATION, verificationOf } from "@/api/supervisor-kpi/accountability";
 import { getPreset } from "@/api/supervisor-kpi/presets";
 import { isNameTaken, locationInUse } from "@/api/supervisor-kpi/workspaces";
 import type { BonusMode, Terminology, WorkLocation, TaskTemplate } from "@/api/supervisor-kpi/types";
@@ -9,6 +10,7 @@ import { useWorkforce } from "./store";
 import { useConfirm } from "./Confirm";
 import { useLocationOptions } from "./useWorkAreas";
 import LocationPicker from "./LocationPicker";
+import VerificationPicker from "./VerificationPicker";
 import CreateWorkArea from "./CreateWorkArea";
 import { CURRENCIES } from "./Onboarding";
 import { IncidentTypesEditor, ReportBuilder, ScorecardBuilder } from "./SetupBuilders";
@@ -189,7 +191,7 @@ const TaskTypes: React.FC = () => {
   const T = useTerms();
   const confirm = useConfirm();
   const [edit, setEdit] = useState<(Partial<TaskTemplate> & { checklistText?: string; target?: string }) | null>(null);
-  const open = (t?: TaskTemplate) => setEdit(t ? { ...t, checklistText: t.checklist.join("\n"), target: t.defaultTarget ? String(t.defaultTarget) : "" } : { name: "", unit: config.units[0] ?? "", requiresReview: true, requiresEvidence: false, checklistText: "", target: "" });
+  const open = (t?: TaskTemplate) => setEdit(t ? { ...t, checklistText: t.checklist.join("\n"), target: t.defaultTarget ? String(t.defaultTarget) : "" } : { name: "", unit: config.units[0] ?? "", requiresReview: true, requiresEvidence: false, verification: "remote" as const, checklistText: "", target: "" });
 
   return (
     <Panel title={`${cap(T.task)} types`} subtitle={`Reusable recipes: unit, default target, review rules and checklist. Pick one when assigning a ${lower(T.task)}.`} actions={<button className={btnPrimary} onClick={() => open()}><Plus className="h-4 w-4" /> Add type</button>} bodyClassName="p-0">
@@ -200,9 +202,9 @@ const TaskTypes: React.FC = () => {
           <Field label="Default target"><input type="number" min={0} className={inputCls} value={edit.target ?? ""} onChange={(e) => setEdit({ ...edit, target: e.target.value })} /></Field>
           <Field label="Checklist (one per line)" className="sm:col-span-2"><textarea rows={3} className={areaCls} value={edit.checklistText ?? ""} onChange={(e) => setEdit({ ...edit, checklistText: e.target.value })} /></Field>
           <Field label="Checklist is called" hint="e.g. Patrol checkpoints"><input className={inputCls} value={edit.checklistLabel ?? ""} onChange={(e) => setEdit({ ...edit, checklistLabel: e.target.value })} /></Field>
-          <div className="space-y-2"><Toggle checked={!!edit.requiresReview} onChange={(v) => setEdit({ ...edit, requiresReview: v })} label="Needs review" /><Toggle checked={!!edit.requiresEvidence} onChange={(v) => setEdit({ ...edit, requiresEvidence: v })} label="Needs photo evidence" /></div>
+          <div className="space-y-2"><Toggle checked={!!edit.requiresReview} onChange={(v) => setEdit({ ...edit, requiresReview: v })} label="Needs review" /><Toggle checked={!!edit.requiresEvidence} onChange={(v) => setEdit({ ...edit, requiresEvidence: v })} label="Needs photo evidence" /><VerificationPicker value={edit.verification ?? defaultVerification({ requiresReview: !!edit.requiresReview })} onChange={(v) => setEdit({ ...edit, verification: v })} /></div>
           <div className="flex gap-2 sm:col-span-3">
-            <button className={btnPrimary} disabled={!edit.name?.trim() || !edit.unit?.trim()} onClick={() => { saveTemplate({ id: edit.id, name: edit.name!.trim(), unit: edit.unit!.trim(), defaultTarget: Number(edit.target) > 0 ? Number(edit.target) : undefined, requiresReview: !!edit.requiresReview, requiresEvidence: !!edit.requiresEvidence, checklist: (edit.checklistText ?? "").split("\n").map((x) => x.trim()).filter(Boolean), checklistLabel: edit.checklistLabel?.trim() || undefined }); setEdit(null); }}>Save</button>
+            <button className={btnPrimary} disabled={!edit.name?.trim() || !edit.unit?.trim()} onClick={() => { saveTemplate({ id: edit.id, name: edit.name!.trim(), unit: edit.unit!.trim(), defaultTarget: Number(edit.target) > 0 ? Number(edit.target) : undefined, requiresReview: !!edit.requiresReview, requiresEvidence: !!edit.requiresEvidence, verification: edit.verification ?? defaultVerification({ requiresReview: !!edit.requiresReview }), checklist: (edit.checklistText ?? "").split("\n").map((x) => x.trim()).filter(Boolean), checklistLabel: edit.checklistLabel?.trim() || undefined }); setEdit(null); }}>Save</button>
             <button className={btnGhost} onClick={() => setEdit(null)}>Cancel</button>
           </div>
         </div>
@@ -211,7 +213,7 @@ const TaskTypes: React.FC = () => {
         <ul className="divide-y divide-gray-50">
           {templates.map((t) => (
             <li key={t.id} className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
-              <div><div className="font-medium text-gray-900">{t.name}</div><div className="text-xs text-gray-500">{t.defaultTarget ? `${t.defaultTarget} ` : ""}{t.unit} · {t.requiresReview ? "reviewed" : "no review"}{t.requiresEvidence ? " · photo evidence" : ""}{t.checklist.length ? ` · ${t.checklist.length} checklist items` : ""}</div></div>
+              <div><div className="font-medium text-gray-900">{t.name}</div><div className="text-xs text-gray-500">{t.defaultTarget ? `${t.defaultTarget} ` : ""}{t.unit} · {VERIFICATION[verificationOf(t)].label.toLowerCase()}{t.requiresEvidence ? " · photo evidence" : ""}{t.checklist.length ? ` · ${t.checklist.length} checklist items` : ""}</div></div>
               <div className="flex gap-3"><button className="text-xs font-medium text-[#1658E5]" onClick={() => open(t)}>Edit</button><button className="text-xs font-medium text-red-500" onClick={async () => (await confirm({ title: `Delete “${t.name}”?`, message: `Existing ${lower(T.tasks)} keep their details.`, confirmLabel: "Delete", tone: "danger" })) && removeTemplate(t.id)}>Delete</button></div>
             </li>
           ))}
@@ -253,6 +255,21 @@ const PayAccess: React.FC = () => {
             <button className={btnGhost} onClick={() => setPay({ tiers: [...p.tiers, { minScore: 50, payoutPercent: 25 }] })}><Plus className="h-4 w-4" /> Add tier</button>
           </div>
         )}
+      </Panel>
+
+      <Panel title="Attendance and checking" subtitle="Decides who counts as Late or Absent, and how often finished work is inspected" bodyClassName="space-y-4 p-4">
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Field label="Shift starts at" hint="Used when a work area has no working hours of its own.">
+            <input type="time" className={inputCls} value={config.attendance.shiftStart} onChange={(e) => e.target.value && updateConfig((c) => ({ ...c, attendance: { ...c.attendance, shiftStart: e.target.value } }))} />
+          </Field>
+          <Field label="Grace period (minutes)" hint="Clock in within this time and you are on time.">
+            <input type="number" min={0} max={120} className={inputCls} value={config.attendance.graceMinutes} onChange={(e) => updateConfig((c) => ({ ...c, attendance: { ...c.attendance, graceMinutes: Math.min(120, Math.max(0, Number(e.target.value) || 0)) } }))} />
+          </Field>
+          <Field label="Random site inspections (%)" hint="Share of finished tasks someone is asked to visit and inspect.">
+            <input type="number" min={0} max={100} className={inputCls} value={config.verification.randomInspectionPercent} onChange={(e) => updateConfig((c) => ({ ...c, verification: { ...c.verification, randomInspectionPercent: Math.min(100, Math.max(0, Number(e.target.value) || 0)) } }))} />
+          </Field>
+        </div>
+        <p className="text-xs text-gray-500">Manual attendance (a supervisor recording someone who could not scan) always needs a reason and a photo, and is flagged in reports.</p>
       </Panel>
 
       <Panel title={`What ${lower(T.supervisors)} can do in the app`} subtitle="Enforced by the backend and the mobile app" bodyClassName="space-y-4 p-4">

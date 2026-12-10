@@ -1,8 +1,8 @@
 import React, { useEffect } from "react";
 import { Link } from "react-router-dom";
 import {
-  AlertOctagon, AlertTriangle, BadgeCheck, Ban, CheckCircle2, CircleDashed, Clock3, Info, Loader2,
-  RotateCcw, SearchCheck, ShieldAlert, ShieldCheck, Wallet, X, XCircle,
+  AlertOctagon, AlertTriangle, BadgeCheck, Ban, CheckCircle2, CircleDashed, Clock3, Info,
+  RotateCcw, SearchCheck, ShieldAlert, ShieldCheck, Wallet, X,
 } from "lucide-react";
 import { KPI_META, naira, percent, type KpiLine } from "@/api/commission/calc";
 import type { CaseStatus, KpiKey, PaymentStatus, Severity, ViolationKind } from "@/api/commission/types";
@@ -17,9 +17,9 @@ export const selectCls =
 export const areaCls =
   "w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-100";
 export const btnPrimary =
-  "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#1658E5] px-4 text-sm font-medium text-white hover:bg-[#1249bd] disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-gradient-to-b from-[#2a6cf0] to-[#1658E5] px-4 text-sm font-medium text-white shadow-md shadow-blue-600/25 transition-all hover:-translate-y-px hover:shadow-lg hover:shadow-blue-600/30 disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none disabled:hover:translate-y-0";
 export const btnGhost =
-  "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 hover:shadow disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none";
 export const btnDanger =
   "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 text-sm font-medium text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50";
 
@@ -31,9 +31,9 @@ export const Panel: React.FC<{
   bodyClassName?: string;
   children: React.ReactNode;
 }> = ({ title, subtitle, actions, className = "", bodyClassName = "p-4", children }) => (
-  <section className={`rounded-2xl border border-gray-100 bg-white shadow-sm ${className}`}>
+  <section className={`rounded-2xl border border-gray-100 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.06),0_6px_16px_-4px_rgba(16,24,40,0.10)] ${className}`}>
     {(title || actions) && (
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 px-4 py-3">
+      <header className="flex flex-wrap items-center justify-between gap-2 rounded-t-2xl border-b border-gray-100 bg-gradient-to-r from-blue-50/60 to-white px-4 py-3">
         <div>
           <h2 className="text-sm font-semibold text-gray-900">{title}</h2>
           {subtitle && <p className="mt-0.5 text-xs text-gray-500">{subtitle}</p>}
@@ -73,13 +73,11 @@ export const Pill: React.FC<{ tone?: Tone; icon?: React.ReactNode; children: Rea
 );
 
 export const PAYMENT_META: Record<PaymentStatus, { label: string; tone: Tone; icon: React.ReactNode; hint: string }> = {
-  accumulating: { label: "Accumulating", tone: "gray", icon: <CircleDashed className="h-3 w-3" />, hint: "The cycle is still running. Amounts can change." },
-  awaiting_verification: { label: "Awaiting verification", tone: "amber", icon: <Clock3 className="h-3 w-3" />, hint: "The cycle has closed. A supervisor checks tasks and violations." },
-  pending_approval: { label: "Pending approval", tone: "blue", icon: <SearchCheck className="h-3 w-3" />, hint: "Verified. Waiting for finance to approve." },
-  approved: { label: "Approved", tone: "purple", icon: <BadgeCheck className="h-3 w-3" />, hint: "Approved. Ready for the next bank run." },
-  processing: { label: "Processing", tone: "blue", icon: <Loader2 className="h-3 w-3" />, hint: "Sent to the bank. Waiting for confirmation." },
-  paid: { label: "Paid", tone: "green", icon: <CheckCircle2 className="h-3 w-3" />, hint: "Paid. This record is locked." },
-  failed: { label: "Failed", tone: "red", icon: <XCircle className="h-3 w-3" />, hint: "The bank rejected the payment. Fix the cause and retry." },
+  accumulating: { label: "Building up", tone: "gray", icon: <CircleDashed className="h-3 w-3" />, hint: "The week is still running, so these amounts can still change." },
+  awaiting_verification: { label: "To check", tone: "amber", icon: <Clock3 className="h-3 w-3" />, hint: "The week has closed. A supervisor checks the tasks and route issues first." },
+  pending_approval: { label: "To approve", tone: "blue", icon: <SearchCheck className="h-3 w-3" />, hint: "Checked. Waiting for finance to approve the amount." },
+  approved: { label: "Ready to pay", tone: "purple", icon: <BadgeCheck className="h-3 w-3" />, hint: "Approved. Pay the person, then mark it as paid and note the reference." },
+  paid: { label: "Paid", tone: "green", icon: <CheckCircle2 className="h-3 w-3" />, hint: "Paid. This record is now locked." },
   reversed: { label: "Reversed", tone: "red", icon: <RotateCcw className="h-3 w-3" />, hint: "Paid, then reversed. See the audit trail for why." },
 };
 
@@ -179,7 +177,7 @@ export const KpiGlyph: React.FC<{ k: KpiKey; size?: number }> = ({ k, size = 14 
 );
 
 /**
- * Four tracks, one per KPI. A track's width is that KPI's weight; the fill is
+ * Four tracks, one per KPI. A track's width is the most that measure can pay; the fill is
  * how much of it the rider achieved. So one glance shows what matters most and
  * how the rider did on it. A KPI with nothing to measure shows as a dashed track.
  */
@@ -189,7 +187,7 @@ export const CommissionTape: React.FC<{ lines: KpiLine[]; size?: "sm" | "md" | "
     <div className="flex w-full gap-1" role="img" aria-label={lines.map((l) => `${KPI_META[l.key].short} ${percent(l.rate)}`).join(", ")}>
       {lines.map((l) => {
         const na = l.rate === null;
-        const grow = Math.max(l.effectiveWeight, na ? l.weight * 0.6 : 0);
+        const grow = Math.max(l.max, na ? l.configured * 0.6 : 0, 1);
         return (
           <div key={l.key} style={{ flexGrow: grow, flexBasis: 0, minWidth: 14 }} title={`${KPI_META[l.key].label}: ${percent(l.rate)}`}>
             <div
@@ -229,7 +227,7 @@ export const KpiLegend: React.FC<{ className?: string }> = ({ className = "" }) 
 );
 
 export const scoreBand = (score: number) =>
-  score >= 85 ? { label: "Strong", color: "#0f8a4f" } : score >= 65 ? { label: "Steady", color: "#1658E5" } : { label: "Needs coaching", color: "#b45309" };
+  score >= 85 ? { label: "Strong", color: "#0f8a4f" } : score >= 65 ? { label: "Steady", color: "#1658E5" } : { label: "Needs help", color: "#b45309" };
 
 export const ScoreRing: React.FC<{ score: number; size?: number; showBand?: boolean }> = ({ score, size = 52, showBand }) => {
   const r = (size - 8) / 2;
@@ -295,7 +293,7 @@ export const Range: React.FC<{ value: number; onChange: (n: number) => void; col
 export const Stat: React.FC<{ label: string; value: React.ReactNode; hint?: React.ReactNode; to?: string; tone?: "default" | "bad" | "good" }> = ({ label, value, hint, to, tone = "default" }) => {
   const color = { default: "text-gray-900", bad: "text-red-600", good: "text-emerald-600" }[tone];
   const body = (
-    <div className="h-full rounded-2xl border border-gray-100 bg-white p-4 shadow-sm transition-shadow hover:shadow-md">
+    <div className="h-full rounded-2xl border border-gray-100 border-t-4 border-t-[#1658E5] bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.06),0_6px_16px_-4px_rgba(16,24,40,0.10)] transition-all hover:-translate-y-0.5 hover:shadow-xl">
       <div className="text-xs font-medium text-gray-500">{label}</div>
       <div className={`mt-1 font-outfit text-2xl font-semibold tabular-nums ${color}`}>{value}</div>
       {hint && <div className="mt-0.5 text-[11px] text-gray-400">{hint}</div>}
@@ -315,7 +313,7 @@ export const Drawer: React.FC<{ open: boolean; onClose: () => void; title: React
   return (
     <div className="fixed inset-0 z-[90] !m-0 flex justify-end bg-gray-900/40">
       <button type="button" aria-label="Close panel" className="absolute inset-0 cursor-default" onClick={onClose} />
-      <aside role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : "Details"} className={`relative flex h-full w-full ${width} flex-col bg-white shadow-2xl`}>
+      <aside role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : "Details"} className={`relative flex h-full w-full ${width} flex-col bg-white shadow-2xl shadow-gray-900/20`}>
         <header className="flex items-start justify-between gap-3 border-b border-gray-100 px-5 py-4">
           <div className="min-w-0">
             <h2 className="truncate text-base font-semibold text-gray-900">{title}</h2>

@@ -11,8 +11,8 @@
 export type KpiKey = "assigned" | "additional" | "route" | "time";
 export const KPI_KEYS: KpiKey[] = ["assigned", "additional", "route", "time"];
 
-export type KpiWeights = Record<KpiKey, number>;
-export const DEFAULT_WEIGHTS: KpiWeights = { assigned: 40, additional: 30, route: 20, time: 10 };
+/** The most a rider can earn a week for each measure, in naira. 0 turns the measure off. */
+export type KpiAmounts = Record<KpiKey, number>;
 
 /** The raw counts a cycle's KPIs are calculated from. */
 export interface KpiInputs {
@@ -26,8 +26,8 @@ export interface KpiInputs {
   onTime: number;
 }
 
-/** What to do when a KPI has nothing to measure (e.g. no additional tasks were offered). */
-export type NaRule = "redistribute" | "full" | "zero";
+/** What to do when a measure has nothing to count (e.g. no extra tasks were offered). */
+export type NaRule = "skip" | "full" | "zero";
 
 // ─── Policy ─────────────────────────────────────────────────────────────────
 
@@ -41,14 +41,13 @@ export interface EligibilityRules {
   minWorkingDays: number;
 }
 
+/** A named pay plan. Riders are assigned a plan; there is no 100% rule, the commission is the sum of the amounts. */
 export interface PayPolicy {
   id: string;
-  category: VehicleCategory;
   name: string;
   baseDaily: number; // base payment per working day, kept separate from bonus and commission
   standardBonus: number; // per cycle
-  commissionPool: number; // per cycle, the most commission a rider can earn
-  weights: KpiWeights;
+  amounts: KpiAmounts; // most commission per measure, per cycle
   naRule: NaRule;
   eligibility: EligibilityRules;
   evidence: EvidenceType[]; // proof required before a task counts
@@ -84,7 +83,11 @@ export interface Supervisor {
 }
 
 export interface Rider {
-  id: string;
+  id: string; // the staff id: a rider is a sales rep with a pay plan
+  planId: string;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
   employeeId: string;
   name: string;
   phone: string;
@@ -128,9 +131,7 @@ export type PaymentStatus =
   | "awaiting_verification"
   | "pending_approval"
   | "approved"
-  | "processing"
   | "paid"
-  | "failed"
   | "reversed";
 
 export const PAYMENT_FLOW: PaymentStatus[] = [
@@ -138,7 +139,6 @@ export const PAYMENT_FLOW: PaymentStatus[] = [
   "awaiting_verification",
   "pending_approval",
   "approved",
-  "processing",
   "paid",
 ];
 
@@ -243,4 +243,29 @@ export interface AuditEntry {
   before?: string;
   after?: string;
   reason?: string;
+}
+
+// ─── What commission needs added to an existing task ────────────────────────
+
+/**
+ * The existing task (POST /tasks/) already carries title, customer, pickup and
+ * drop-off position, date, time and priority. Commission needs only these
+ * extra fields on it. Everything else is read from the task, not copied.
+ */
+export interface TaskCommissionFields {
+  kind: TaskKind; // original = assigned by the company, additional = picked up by the rider
+  expected_minutes: number | null; // what "on time" is measured against
+  proof_required: EvidenceType[]; // taken from the rider's pay policy when the task is created
+  verification: "pending" | "verified" | "rejected" | "excluded";
+  verified_by?: string | null;
+  verified_at?: string | null;
+  excluded_reason?: string | null; // an approved exclusion, such as a customer cancelling
+}
+
+/** What commission needs added to an existing team member. */
+export interface RiderProfileFields {
+  vehicle_category: VehicleCategory | null;
+  vehicle_reg: string | null;
+  supervisor_id: string | null;
+  bank_account_id: string | null;
 }

@@ -5,7 +5,8 @@ import { ymd } from "@/api/supervisor-kpi/dates";
 import type { ReportReviewStatus } from "@/api/supervisor-kpi/types";
 import { useWorkforce } from "./store";
 import ReportForm, { formatAnswer } from "./ReportForm";
-import { AttendancePill, SiteBadge, Avatar, Empty, Panel, Pill, ReviewPill, btnDanger, btnGhost, btnPrimary, cap, inputCls, lower, useTerms, WEEKDAY_NAMES, selectCls } from "./ui";
+import { displayStatus } from "@/api/supervisor-kpi/attendance";
+import { AttendanceDisplayPill, SOURCE_LABEL, fmtTime, SiteBadge, Avatar, Empty, Panel, Pill, ReviewPill, btnDanger, btnGhost, btnPrimary, cap, inputCls, lower, useTerms, WEEKDAY_NAMES, selectCls } from "./ui";
 
 const Reports: React.FC = () => {
   const w = useWorkforce();
@@ -111,8 +112,12 @@ const Reports: React.FC = () => {
                         <ul className="grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
                           {r.attendance.map((a) => (
                             <li key={a.workerId} className="flex items-center justify-between text-xs">
-                              <span className="truncate text-gray-700">{w.workers.find((x) => x.id === a.workerId)?.name ?? "Removed"}</span>
-                              <AttendancePill status={a.status} />
+                              <span className="min-w-0 truncate text-gray-700">
+                                {w.workers.find((x) => x.id === a.workerId)?.name ?? "Removed"}
+                                {a.clockIn && <span className="ml-2 text-[11px] text-gray-400">in {fmtTime(a.clockIn)}{a.clockOut ? ` · out ${fmtTime(a.clockOut)}` : ""}{a.source ? ` · ${SOURCE_LABEL[a.source]}` : ""}</span>}
+                                {a.source === "manual" && a.reason && <span className="block text-[11px] text-amber-700">Reason: {a.reason}</span>}
+                              </span>
+                              <AttendanceDisplayPill status={displayStatus(a)} />
                             </li>
                           ))}
                         </ul>

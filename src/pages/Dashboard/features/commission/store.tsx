@@ -5,9 +5,10 @@ import {
 } from "@/api/commission/sampleData";
 import { evaluateRider } from "@/api/commission/calc";
 import type {
-  AuditEntry, CaseStatus, CommissionConfig, PaymentStatus, Rider, Statement, Violation,
+  AuditEntry, CaseStatus, CommissionConfig, KpiInputs, PaymentStatus, Rider, Statement, VehicleCategory, Violation,
 } from "@/api/commission/types";
 import { CASE_META, PAYMENT_META } from "./ui";
+import type { TeamMember } from "@/api/commission/staff";
 
 /**
  * In-memory working copy of the sample data, so approvals, adjustments and
@@ -16,6 +17,7 @@ import { CASE_META, PAYMENT_META } from "./ui";
  */
 
 interface State {
+  riders: Rider[];
   config: CommissionConfig;
   statements: Statement[];
   violations: Violation[];
@@ -23,6 +25,7 @@ interface State {
 }
 
 type Action =
+  | { type: "riders"; riders: Rider[]; entry: Omit<AuditEntry, "id" | "at"> }
   | { type: "audit"; entry: Omit<AuditEntry, "id" | "at"> }
   | { type: "config"; config: CommissionConfig; entry: Omit<AuditEntry, "id" | "at"> }
   | { type: "statement"; id: string; patch: (s: Statement) => Statement; entry: Omit<AuditEntry, "id" | "at"> }
@@ -39,6 +42,8 @@ function reducer(state: State, a: Action): State {
   switch (a.type) {
     case "audit":
       return { ...state, audit: withAudit(state, a.entry) };
+    case "riders":
+      return { ...state, riders: a.riders, audit: withAudit(state, a.entry) };
     case "config":
       return { ...state, config: a.config, audit: withAudit(state, a.entry) };
     case "statement":
@@ -56,17 +61,27 @@ export const NEXT_STATUS: Record<PaymentStatus, PaymentStatus[]> = {
   accumulating: [],
   awaiting_verification: ["pending_approval"],
   pending_approval: ["approved"],
-  approved: ["processing"],
-  processing: ["paid", "failed"],
+  approved: ["paid"],
   paid: ["reversed"],
-  failed: ["processing"],
   reversed: [],
 };
 
 export type Evaluation = ReturnType<typeof evaluateRider>;
 
+/** What the admin fills in to make a sales rep a rider. */
+export interface EnrolDetails {
+  planId: string;
+  category: VehicleCategory;
+  vehicleReg: string;
+  supervisorId: string;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+}
+
+const emptyInputs: KpiInputs = { assignedEligible: 0, assignedVerified: 0, additionalEligible: 0, additionalVerified: 0, monitoredKm: 0, compliantKm: 0, timedEligible: 0, onTime: 0 };
+
 interface Api extends State {
-  riders: Rider[];
   /** Provisional (current cycle) and closed (previous cycle) figures per rider, under today's policy. */
   evals: Record<string, { current: Evaluation; previous: Evaluation }>;
   me: string;
@@ -75,14 +90,19 @@ interface Api extends State {
   now: Date;
   /** Why this person may not approve this statement, or null if they may. */
   approvalBlock: (s: Statement) => string | null;
-  moveStatement: (id: string, to: PaymentStatus, note?: string) => void;
-  moveMany: (ids: string[], to: PaymentStatus) => void;
+  moveStatement: (id: string, to: PaymentStatus, note?: string, reference?: string) => void;
+  moveMany: (ids: string[], to: PaymentStatus, reference?: string) => void;
   adjust: (id: string, label: string, amount: number, reason: string) => void;
   setCaseStatus: (id: string, status: CaseStatus, note: string) => void;
   assignCase: (id: string, supervisorId: string) => void;
   addCaseNote: (id: string, text: string) => void;
   saveConfig: (config: CommissionConfig, summary: { entity: string; before: string; after: string; reason: string }) => void;
   riderName: (id: string) => string;
+  /** Make a sales rep a rider. Their pay plan and bank details are set here. */
+  enrol: (member: TeamMember, details: EnrolDetails) => void;
+  updateRider: (id: string, details: EnrolDetails) => void;
+  /** Stop paying commission to this person. They stay a sales rep. */
+  unenrol: (id: string, reason: string) => void;
 }
 
 const Ctx = createContext<Api | null>(null);
@@ -91,7 +111,7 @@ export const CommissionProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const { user, staff, hasPermission } = useAuth();
   const me = staff?.full_name || user?.company_name || user?.email || "You";
   const canApprove = hasPermission("commission_management", "approve_commission");
-  const [state, dispatch] = useReducer(reducer, { config: SAMPLE_CONFIG, statements: STATEMENTS, violations: VIOLATIONS, audit: AUDIT });
+  const [state, dispatch] = useReducer(reducer, { riders: RIDERS, config: SAMPLE_CONFIG, statements: STATEMENTS, violations: VIOLATIONS, audit: AUDIT });
 
   const find = useCallback((id: string) => state.statements.find((s) => s.id === id)!, [state.statements]);
 
@@ -104,7 +124,7 @@ export const CommissionProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     [canApprove, me],
   );
 
-  const moveStatement = useCallback<Api["moveStatement"]>((id, to, note) => {
+  const moveStatement = useCallback<Api["moveStatement"]>((id, to, note, reference) => {
     const s = find(id);
     dispatch({
       type: "statement",
@@ -112,14 +132,14 @@ export const CommissionProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       patch: (x) => ({
         ...x,
         status: to,
-        transactionRef: to === "paid" ? x.transactionRef ?? `NIBSS-${Math.floor(800000 + Math.random() * 99999)}` : x.transactionRef,
+        transactionRef: to === "paid" ? reference?.trim() || x.transactionRef : x.transactionRef,
         history: [...x.history, { status: to, by: me, at: stamp(), note }],
       }),
       entry: { by: me, action: `Statement ${PAYMENT_META[to].label.toLowerCase()}`, entity: s.reference, before: PAYMENT_META[s.status].label, after: PAYMENT_META[to].label, reason: note },
     });
   }, [find, me]);
 
-  const moveMany = useCallback<Api["moveMany"]>((ids, to) => ids.forEach((id) => moveStatement(id, to)), [moveStatement]);
+  const moveMany = useCallback<Api["moveMany"]>((ids, to, reference) => ids.forEach((id) => moveStatement(id, to, undefined, reference)), [moveStatement]);
 
   const adjust = useCallback<Api["adjust"]>((id, label, amount, reason) => {
     const s = find(id);
@@ -171,7 +191,7 @@ export const CommissionProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const evals = useMemo(
     () =>
       Object.fromEntries(
-        RIDERS.map((r) => {
+        state.riders.map((r) => {
           const pol = policyFor(r, state.config.policies);
           // Only confirmed critical cases count against the bonus, so confirming or clearing a case moves the numbers.
           const confirmedCritical = state.violations.filter((v) => v.riderId === r.id && v.status === "confirmed" && v.severity === "critical").length;
@@ -189,14 +209,44 @@ export const CommissionProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           ];
         }),
       ),
-    [state.config.policies, state.violations],
+    [state.riders, state.config.policies, state.violations],
   );
 
+  const enrol = useCallback<Api["enrol"]>((member, d) => {
+    if (state.riders.some((x) => x.id === member.id)) return; // never enrol the same person twice
+    const rider: Rider = {
+      id: member.id, planId: d.planId, bankName: d.bankName, accountNumber: d.accountNumber, accountName: d.accountName,
+      employeeId: member.id, name: member.name, phone: member.phone, category: d.category, vehicleReg: d.vehicleReg,
+      supervisorId: d.supervisorId, location: "", client: "", joinedAt: new Date().toISOString().slice(0, 10), workingDays: 0,
+      current: emptyInputs, previous: emptyInputs, confirmedCritical: 0, weekly: [0, 0, 0, 0, 0, 0, 0],
+    };
+    const plan = state.config.policies.find((p) => p.id === d.planId)?.name ?? d.planId;
+    dispatch({ type: "riders", riders: [...state.riders, rider], entry: { by: me, action: "Rider enrolled", entity: member.name, after: plan } });
+  }, [state.riders, state.config.policies, me]);
+
+  const updateRider = useCallback<Api["updateRider"]>((id, d) => {
+    const old = state.riders.find((x) => x.id === id);
+    if (!old) return;
+    const name = (pid: string) => state.config.policies.find((p) => p.id === pid)?.name ?? pid;
+    dispatch({
+      type: "riders",
+      riders: state.riders.map((x) => (x.id === id ? { ...x, ...d } : x)),
+      entry: { by: me, action: "Rider details changed", entity: old.name, before: name(old.planId), after: name(d.planId) },
+    });
+  }, [state.riders, state.config.policies, me]);
+
+  const unenrol = useCallback<Api["unenrol"]>((id, reason) => {
+    const old = state.riders.find((x) => x.id === id);
+    if (!old) return;
+    dispatch({ type: "riders", riders: state.riders.filter((x) => x.id !== id), entry: { by: me, action: "Rider removed from commission", entity: old.name, reason } });
+  }, [state.riders, me]);
+
   const value = useMemo<Api>(() => ({
-    ...state, riders: RIDERS, evals, me, canApprove, supervisors: SUPERVISORS, now: SAMPLE_NOW, approvalBlock, moveStatement, moveMany, adjust,
+    ...state, evals, me, canApprove, supervisors: SUPERVISORS, now: SAMPLE_NOW, approvalBlock, moveStatement, moveMany, adjust,
     setCaseStatus, assignCase, addCaseNote, saveConfig,
-    riderName: (id) => RIDERS.find((r) => r.id === id)?.name ?? id,
-  }), [state, evals, me, canApprove, approvalBlock, moveStatement, moveMany, adjust, setCaseStatus, assignCase, addCaseNote, saveConfig]);
+    riderName: (id) => state.riders.find((r) => r.id === id)?.name ?? id,
+    enrol, updateRider, unenrol,
+  }), [enrol, updateRider, unenrol, state, evals, me, canApprove, approvalBlock, moveStatement, moveMany, adjust, setCaseStatus, assignCase, addCaseNote, saveConfig]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 };

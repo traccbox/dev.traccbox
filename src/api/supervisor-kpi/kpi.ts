@@ -52,6 +52,18 @@ export const SYSTEM_METRICS: Record<
     description:
       "Starts at 100 and loses points for each incident logged in the period, more for serious ones.",
   },
+  punctuality: {
+    label: "Punctuality",
+    description: "Team members who clocked in on time, out of everyone who came in.",
+  },
+  rework_control: {
+    label: "Rejected work",
+    description: "Reviewed tasks that were accepted first time, without being sent back for rework.",
+  },
+  gps_compliance: {
+    label: "GPS compliance",
+    description: "Updates, checklist ticks and reports sent from inside the work location. Near the boundary counts half.",
+  },
 };
 
 /** Points an incident takes off the incident-control score. */
@@ -158,6 +170,24 @@ function systemMetric(key: SystemMetricKey, i: KpiInput, tasks: OperationalTask[
         evidenceCount: evidence,
         detail: incidents.length ? `${incidents.length} incident${incidents.length > 1 ? "s" : ""} logged, ${lost} points lost.` : `No incidents across ${reports.length} reports.`,
       };
+    }
+    case "punctuality": {
+      const marks = reports.flatMap((r) => r.attendance ?? []).filter((m) => m.status !== "absent");
+      const onTime = marks.filter((m) => m.status === "present").length;
+      return { achievement: pct(onTime, marks.length), evidenceCount: marks.length, detail: `${onTime} of ${marks.length} arrivals were on time.` };
+    }
+    case "rework_control": {
+      const reviewed = live.filter((t) => t.reviewedOutput > 0 || t.reworkCount > 0);
+      const clean = reviewed.filter((t) => t.reworkCount === 0).length;
+      return { achievement: pct(clean, reviewed.length), evidenceCount: reviewed.length, detail: `${clean} of ${reviewed.length} reviewed tasks were accepted without rework.` };
+    }
+    case "gps_compliance": {
+      const marks = [
+        ...live.flatMap((t) => [...t.progress.map((p) => p.site), ...t.checklist.filter((c) => c.done).map((c) => c.site)]),
+        ...reports.map((r) => r.site),
+      ].filter((s) => s === "on_site" || s === "near_site" || s === "off_site");
+      const credit = marks.reduce((sum, s) => sum + (s === "on_site" ? 1 : s === "near_site" ? 0.5 : 0), 0);
+      return { achievement: pct(credit, marks.length), evidenceCount: marks.length, detail: `${marks.length} located updates; ${marks.filter((s) => s === "off_site").length} were outside the location.` };
     }
     case "report_compliance": {
       const [start, end] = periodRange(i.period);

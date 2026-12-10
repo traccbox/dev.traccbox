@@ -1,6 +1,8 @@
 /** Pure operations on the set of workspaces. */
 import { buildIndustryConfig, buildSampleData, emptyWorkspaceData, getPreset, uid } from "./presets";
-import type { IndustryKey, WorkLocation, Workspace, WorkspaceRoot } from "./types";
+import { DEFAULT_SHIFT } from "./attendance";
+import { SYSTEM_METRICS } from "./kpi";
+import type { IndustryKey, SystemMetricKey, WorkLocation, Workspace, WorkspaceConfig, WorkspaceRoot } from "./types";
 
 export interface NewWorkspaceInput {
   name: string;
@@ -41,12 +43,27 @@ const isWorkspace = (w: unknown): w is Workspace => {
   return !!x?.id && !!x.config?.terms && Array.isArray(x.supervisors) && Array.isArray(x.locations);
 };
 
+const addMissingMetrics = (kpi: WorkspaceConfig["kpi"]): WorkspaceConfig["kpi"] => {
+  const have = new Set(kpi.filter((m) => m.source === "system").map((m) => m.systemKey));
+  const extra = (Object.keys(SYSTEM_METRICS) as SystemMetricKey[])
+    .filter((k) => !have.has(k))
+    .map((k) => ({ id: `sys_${k}`, label: SYSTEM_METRICS[k].label, description: SYSTEM_METRICS[k].description, weight: 0, enabled: false, source: "system" as const, systemKey: k }));
+  return extra.length ? [...kpi, ...extra] : kpi;
+};
+
 /** Older saves lack newer collections; give them safe defaults. */
 const hydrate = (w: Workspace): Workspace => ({
   ...w,
   schedules: w.schedules ?? [],
   incidents: w.incidents ?? [],
-  config: { ...w.config, incidentTypes: w.config.incidentTypes ?? getPreset(w.config.industry).incidentTypes },
+  config: {
+    ...w.config,
+    incidentTypes: w.config.incidentTypes ?? getPreset(w.config.industry).incidentTypes,
+    attendance: w.config.attendance ?? { ...DEFAULT_SHIFT },
+    verification: w.config.verification ?? { randomInspectionPercent: 10 },
+    // New scorecard measures start switched off, so saved totals still add up to 100.
+    kpi: addMissingMetrics(w.config.kpi),
+  },
 });
 
 /**

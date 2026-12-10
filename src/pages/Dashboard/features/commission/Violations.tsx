@@ -69,10 +69,10 @@ export default function Violations() {
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Active cases" value={counts.active} hint="Open, investigating or escalated" />
+        <Stat label="Open issues" value={counts.active} hint="Not decided yet" />
         <Stat label="Critical" value={counts.critical} tone={counts.critical ? "bad" : "default"} hint="Need a decision today" />
-        <Stat label="Happening now" value={counts.live} hint="Riders currently off route or untracked" />
-        <Stat label="Confirmed" value={counts.confirmed} hint="The only cases that can affect pay" />
+        <Stat label="Happening now" value={counts.live} hint="Riders off route or untracked right now" />
+        <Stat label="Confirmed" value={counts.confirmed} hint="Only confirmed issues can affect pay" />
       </div>
 
       <div className="grid gap-5 lg:grid-cols-[360px_1fr]">

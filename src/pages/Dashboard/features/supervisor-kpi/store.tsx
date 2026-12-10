@@ -11,6 +11,7 @@ import {
   syncWorkAreaLocations,
   type NewWorkspaceInput,
 } from "@/api/supervisor-kpi/workspaces";
+import { approvalBlocker, autoCheck, defaultVerification, verificationOf } from "@/api/supervisor-kpi/accountability";
 import { routinesDue, taskFromRoutine } from "@/api/supervisor-kpi/routines";
 import type {
   DailyReport,
@@ -25,6 +26,8 @@ import type {
   TaskPriority,
   TaskStatus,
   TaskTemplate,
+  CompletionMode,
+  VerificationLevel,
   WorkLocation,
   Worker,
   Workspace,
@@ -79,10 +82,19 @@ export interface NewTaskInput {
   priority: TaskPriority;
   requiresReview: boolean;
   requiresEvidence: boolean;
+  verification?: VerificationLevel;
   startsAt: string;
   dueAt: string;
   checklist: string[];
 }
+
+/** Who did the work, when an admin hands a task in for the team. */
+export interface SubmitOptions {
+  mode?: CompletionMode;
+  reason?: string;
+}
+
+const ADMIN = { id: "admin", name: "Admin" };
 
 export type NewIncidentInput = Pick<Incident, "type" | "severity" | "title" | "description" | "locationId" | "supervisorId"> & { ownerId?: string };
 export type NewRoutineInput = Omit<RoutineSchedule, "id" | "createdAt" | "active">;
@@ -118,8 +130,11 @@ interface Store extends Workspace {
   updateTask: (id: string, patch: Partial<OperationalTask>) => void;
   logProgress: (id: string, increment: number, note: string, evidence: string[]) => void;
   setTaskStatus: (id: string, status: TaskStatus) => void;
-  submitForReview: (id: string) => void;
-  reviewTask: (id: string, approvedOutput: number, note: string) => void;
+  /** Hand a task in as finished. Returns what happened: sent for review, or approved by the automatic check. */
+  submitForReview: (id: string, opts?: SubmitOptions) => "review" | "approved" | "failed";
+  /** Returns why the approval was refused, or null when it went through. */
+  reviewTask: (id: string, approvedOutput: number, note: string) => string | null;
+  recordInspection: (id: string, result: "passed" | "failed", note: string) => void;
   returnTask: (id: string, reason: string) => void;
   toggleChecklist: (taskId: string, itemId: string) => void;
 
@@ -263,6 +278,7 @@ export const WorkforceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         const maxN = data.tasks.reduce((m, t) => Math.max(m, Number(t.code.replace(/\D/g, "")) || 0), 1000);
         const task: OperationalTask = {
           id: uid("tsk"), code: `TSK-${maxN + 1}`, ...input,
+          verification: input.verification ?? defaultVerification(input),
           checklist: input.checklist.map((label) => ({ id: uid("chk"), label, done: false })),
           submittedOutput: 0, reviewedOutput: 0, approvedOutput: 0, status: "assigned",
           progress: [], reworkCount: 0, createdAt: now, createdBy: "Admin",
@@ -287,16 +303,52 @@ export const WorkforceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }),
       setTaskStatus: (id, status) =>
         mapTask(id, (t) => ({ ...t, status, completedAt: status === "completed" ? new Date().toISOString() : t.completedAt })),
-      submitForReview: (id) =>
-        mapTask(id, (t) =>
-          t.requiresReview
-            ? { ...t, status: "under_review" }
-            : { ...t, status: "completed", completedAt: new Date().toISOString() },
-        ),
-      reviewTask: (id, approvedOutput, note) =>
+      submitForReview: (id, opts) => {
+        const t = data.tasks.find((x) => x.id === id);
+        if (!t) return "failed";
+        const now = new Date().toISOString();
+        const sup = data.supervisors.find((x) => x.id === t.supervisorId);
+        const worker = data.workers.find((x) => x.id === t.workerIds[0]);
+        const mode: CompletionMode = opts?.mode ?? (worker ? "on_behalf" : "supervisor_did");
+        const doer = mode === "supervisor_did" || !worker
+          ? { id: sup?.id ?? "", name: sup?.name ?? "Supervisor", role: "supervisor" as const }
+          : { id: worker.id, name: worker.name, role: "worker" as const };
+        const completion = {
+          mode, executorId: doer.id, executorName: doer.name, executorRole: doer.role,
+          submittedById: ADMIN.id, submittedByName: "Admin (on behalf)", submittedAt: now, reason: opts?.reason,
+        };
+        // Automatic tasks are approved by the system when every check passes; otherwise a person decides.
+        const automatic = verificationOf(t) === "automatic" && autoCheck(t).passed;
+        let outcome: "review" | "approved" = "review";
+        mapTask(id, (x) => {
+          if (automatic) {
+            outcome = "approved";
+            return {
+              ...x, status: "completed", completedAt: now, reviewedOutput: x.submittedOutput, approvedOutput: x.submittedOutput,
+              completion: { ...completion, approvedById: "system", approvedByName: "Automatic check", approvedAt: now },
+            };
+          }
+          return { ...x, status: "under_review", completion };
+        });
+        return outcome;
+      },
+      reviewTask: (id, approvedOutput, note) => {
+        const t = data.tasks.find((x) => x.id === id);
+        if (!t) return "That task no longer exists.";
+        const blocked = approvalBlocker(t, ADMIN, data.config.permissions.reviewOwnTasks);
+        if (blocked) return blocked;
+        const now = new Date().toISOString();
+        mapTask(id, (x) => ({
+          ...x, reviewedOutput: x.submittedOutput, approvedOutput, reviewNote: note || undefined,
+          status: "completed", completedAt: now,
+          completion: x.completion ? { ...x.completion, approvedById: ADMIN.id, approvedByName: ADMIN.name, approvedAt: now } : x.completion,
+        }));
+        return null;
+      },
+      recordInspection: (id, result, note) =>
         mapTask(id, (t) => ({
-          ...t, reviewedOutput: t.submittedOutput, approvedOutput, reviewNote: note || undefined,
-          status: "completed", completedAt: new Date().toISOString(),
+          ...t,
+          inspection: { reason: t.inspection?.reason ?? "random", ...t.inspection, inspectorName: ADMIN.name, doneAt: new Date().toISOString(), result, note: note || undefined },
         })),
       returnTask: (id, reason) =>
         mapTask(id, (t) => ({

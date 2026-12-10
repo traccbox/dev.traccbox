@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { ArrowLeft, Mail, MapPin, Phone } from "lucide-react";
+import { executorSplit } from "@/api/supervisor-kpi/accountability";
 import { periodLabel } from "@/api/supervisor-kpi/dates";
 import { netPay } from "@/api/supervisor-kpi/payroll";
 import { useWorkforce } from "./store";
@@ -34,6 +35,7 @@ const SupervisorDetail: React.FC = () => {
   const reports = w.reports.filter((r) => r.supervisorId === sup.id).sort((a, b) => b.reportDate.localeCompare(a.reportDate));
   const pay = w.payroll.filter((p) => p.supervisorId === sup.id).sort((a, b) => b.period.localeCompare(a.period));
   const kpi = w.kpiFor(sup.id);
+  const split = executorSplit(tasks);
   const open = tasks.filter((t) => ["assigned", "in_progress", "rework", "on_hold", "under_review"].includes(t.status));
   const places = sup.locationIds.map((l) => w.locations.find((x) => x.id === l)?.name).filter(Boolean).join(", ");
 
@@ -80,10 +82,11 @@ const SupervisorDetail: React.FC = () => {
         {sup.invitedAt && sup.status === "invited" && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">Invite sent {fmtDateTime(sup.invitedAt)}. They appear as active once they sign in on the mobile app.</p>}
       </Panel>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <StatTile label={`KPI · ${periodLabel(w.period)}`} value={kpi.score === null ? "N/A" : kpi.score.toFixed(0)} tone={kpi.score === null ? "default" : kpi.score >= 80 ? "good" : kpi.score >= 60 ? "warn" : "bad"} />
         <StatTile label={`Open ${lower(T.tasks)}`} value={open.length} hint={`${tasks.length} in total`} />
         <StatTile label={`Team (${lower(T.workers)})`} value={team.filter((x) => x.status === "active").length} />
+        <StatTile label="Who did the work" value={`${split.byWorkers} team · ${split.bySupervisor} self`} hint={split.onBehalf ? `${split.onBehalf} handed in on a worker's behalf` : "Finished tasks only"} tone={split.bySupervisor > split.byWorkers ? "warn" : "default"} />
         <StatTile label="Pay" value={money(sup.fixedPay)} hint={`+ up to ${money(sup.maxBonus)} bonus`} />
       </div>
 
