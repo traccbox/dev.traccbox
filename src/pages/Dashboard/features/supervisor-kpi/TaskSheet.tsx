@@ -53,18 +53,22 @@ const TaskSheet: React.FC<{ open: boolean; onClose: () => void; presetSupervisor
   const valid = !Object.values(errors).some(Boolean);
   const bad = (k: keyof typeof errors) => touched && errors[k] && "border-red-300";
 
-  const submit = () => {
+  const submit = async () => {
     setTouched(true);
     if (!valid) return;
-    linkLocations(toLink([f.locationId]));
-    const t = addTask({
-      title: f.title.trim(), description: f.description.trim(), templateId: f.templateId || undefined, locationId: f.locationId,
-      supervisorId: f.supervisorId, workerIds: f.workerIds, unit: f.unit.trim(), targetQuantity: Number(f.target), priority: f.priority,
-      requiresReview: f.requiresReview, requiresEvidence: f.requiresEvidence, verification: f.verification, startsAt: new Date(f.startsAt).toISOString(),
-      dueAt: new Date(f.dueAt).toISOString(), checklist: f.checklist.split("\n").map((x) => x.trim()).filter(Boolean),
-    });
-    toast.success(`${t.code} assigned to ${sup?.name}`, { description: "It appears in their mobile app immediately." });
-    onClose();
+    try {
+      await linkLocations(toLink([f.locationId]));
+      const t = await addTask({
+        title: f.title.trim(), description: f.description.trim(), templateId: f.templateId || undefined, locationId: f.locationId,
+        supervisorId: f.supervisorId, workerIds: f.workerIds, unit: f.unit.trim(), targetQuantity: Number(f.target), priority: f.priority,
+        requiresReview: f.requiresReview, requiresEvidence: f.requiresEvidence, verification: f.verification, startsAt: new Date(f.startsAt).toISOString(),
+        dueAt: new Date(f.dueAt).toISOString(), checklist: f.checklist.split("\n").map((x) => x.trim()).filter(Boolean),
+      });
+      toast.success(`${t.code} assigned to ${sup?.name}`, { description: "It appears in their mobile app immediately." });
+      onClose();
+    } catch (error: any) {
+      toast.error(error?.response?.data?.message ?? "Could not assign the task");
+    }
   };
 
   return (

@@ -1,10 +1,12 @@
 import React, { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { ArrowLeft, Mail, MapPin, Phone } from "lucide-react";
 import { executorSplit } from "@/api/supervisor-kpi/accountability";
 import { periodLabel } from "@/api/supervisor-kpi/dates";
 import { netPay } from "@/api/supervisor-kpi/payroll";
+import { getKpi } from "@/api/supervisor-kpi/client";
 import { useWorkforce } from "./store";
 import { useConfirm } from "./Confirm";
 import KpiBreakdown from "./KpiBreakdown";
@@ -24,8 +26,11 @@ const SupervisorDetail: React.FC = () => {
   const confirm = useConfirm();
   const [tab, setTab] = useState<(typeof TABS)[number]>("performance");
   const [editing, setEditing] = useState(false);
-  const [wName, setWName] = useState("");
-  const [wPhone, setWPhone] = useState("");
+  const kpiQuery = useQuery({
+    queryKey: ["workforce-supervisor", "kpi", w.period, id],
+    enabled: !!id,
+    queryFn: () => getKpi({ supervisor_id: id, period: w.period }),
+  });
 
   const sup = w.supervisors.find((s) => s.id === id);
   if (!sup) return <Navigate to={`${BASE}/supervisors`} replace />;
@@ -34,7 +39,7 @@ const SupervisorDetail: React.FC = () => {
   const tasks = w.tasks.filter((t) => t.supervisorId === sup.id);
   const reports = w.reports.filter((r) => r.supervisorId === sup.id).sort((a, b) => b.reportDate.localeCompare(a.reportDate));
   const pay = w.payroll.filter((p) => p.supervisorId === sup.id).sort((a, b) => b.period.localeCompare(a.period));
-  const kpi = w.kpiFor(sup.id);
+  const kpi = kpiQuery.data ?? w.kpiFor(sup.id);
   const split = executorSplit(tasks);
   const open = tasks.filter((t) => ["assigned", "in_progress", "rework", "on_hold", "under_review"].includes(t.status));
   const places = sup.locationIds.map((l) => w.locations.find((x) => x.id === l)?.name).filter(Boolean).join(", ");
@@ -105,19 +110,7 @@ const SupervisorDetail: React.FC = () => {
 
       {tab === "team" && (
         <Panel title={`${cap(T.workers)} under ${sup.name.split(" ")[0]}`} subtitle="The supervisor also manages this list from the mobile app" bodyClassName="p-0">
-          <form
-            className="flex flex-wrap gap-2 border-b border-gray-50 p-3"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!wName.trim()) return;
-              w.addWorker({ name: wName.trim(), phone: wPhone.trim() || undefined, supervisorId: sup.id, locationId: sup.locationIds[0] });
-              setWName(""); setWPhone("");
-            }}
-          >
-            <input className={`${inputCls} max-w-xs`} placeholder={`${cap(T.worker)} name`} value={wName} onChange={(e) => setWName(e.target.value)} />
-            <input className={`${inputCls} max-w-[180px]`} placeholder="Phone (optional)" value={wPhone} onChange={(e) => setWPhone(e.target.value)} />
-            <button className={btnPrimary} disabled={!wName.trim()}>Add</button>
-          </form>
+          <p className="border-b border-gray-50 px-4 py-3 text-xs text-gray-500">Supervisors add team members from the mobile app. This API does not provide an admin worker creation endpoint.</p>
           {team.length === 0 ? <Empty title={`No ${lower(T.workers)} yet`} /> : (
             <ul className="divide-y divide-gray-50">
               {team.map((m) => (

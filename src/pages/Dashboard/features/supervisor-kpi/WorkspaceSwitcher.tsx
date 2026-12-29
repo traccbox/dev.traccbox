@@ -1,6 +1,6 @@
 import React from "react";
 import { useNavigate } from "react-router-dom";
-import { Check, ChevronsUpDown, LayoutGrid, Plus } from "lucide-react";
+import { Check, ChevronsUpDown, LayoutGrid } from "lucide-react";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -46,7 +46,6 @@ const WorkspaceSwitcher: React.FC = () => {
           ))}
         </div>
         <DropdownMenuSeparator />
-        <DropdownMenuItem className="gap-2" onSelect={() => nav(`${BASE}/workspaces/new`)}><Plus className="h-4 w-4" /> Add another industry</DropdownMenuItem>
         <DropdownMenuItem className="gap-2" onSelect={() => nav(`${BASE}/workspaces`)}><LayoutGrid className="h-4 w-4" /> View all workspaces</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

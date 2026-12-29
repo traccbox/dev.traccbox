@@ -1,8 +1,10 @@
 import React from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import { creditedTo } from "@/api/supervisor-kpi/accountability";
 import { tasksOfWorker, workerAttendance } from "@/api/supervisor-kpi/workers";
+import { workerPerformance } from "@/api/supervisor-kpi/client";
 import { useWorkforce } from "./store";
 import { AttendancePill, Avatar, BASE, Empty, Panel, ProgressBar, StatTile, TaskStatusPill, cap, fmtDate, lower, useTerms } from "./ui";
 
@@ -11,11 +13,17 @@ const WorkerDetail: React.FC = () => {
   const w = useWorkforce();
   const T = useTerms();
   const worker = w.workers.find((x) => x.id === id);
+  const performanceQuery = useQuery({
+    queryKey: ["workforce-supervisor", "worker-performance", id, w.period],
+    enabled: !!id,
+    queryFn: () => workerPerformance(id!, w.period),
+  });
 
   if (!worker) {
     return <Panel bodyClassName="p-0"><Empty title={`${cap(T.worker)} not found`} action={{ label: `All ${lower(T.workers)}`, to: `${BASE}/workers` }} /></Panel>;
   }
   const att = workerAttendance(worker.id, w.reports);
+  const performance = performanceQuery.data;
   const onTeam = tasksOfWorker(worker.id, w.tasks);
   // Jobs the supervisor did themselves are not this person's work.
   const tasks = onTeam.filter((t) => creditedTo(worker.id, t));
@@ -39,10 +47,10 @@ const WorkerDetail: React.FC = () => {
       </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile label="Attendance" value={att.rate === null ? "—" : `${Math.round(att.rate)}%`} tone={att.rate === null ? "default" : att.rate >= 90 ? "good" : att.rate >= 75 ? "warn" : "bad"} hint={att.days ? `${att.present + att.late} of ${att.days} marked days` : "No roster yet"} />
-        <StatTile label="Late" value={att.late} tone={att.late > 2 ? "warn" : "default"} />
-        <StatTile label="Absent" value={att.absent} tone={att.absent > 1 ? "bad" : "default"} />
-        <StatTile label={`${cap(T.tasks)} done`} value={`${done}/${tasks.length}`} hint={supervisorDid ? `${supervisorDid} done by the supervisor, not counted` : "Where they were on the team"} />
+        <StatTile label="Attendance" value={performance ? `${Math.round(performance.attendance.punctualityRate)}%` : att.rate === null ? "—" : `${Math.round(att.rate)}%`} tone={att.rate === null ? "default" : att.rate >= 90 ? "good" : att.rate >= 75 ? "warn" : "bad"} hint={performance ? `${performance.attendance.present + performance.attendance.late} of ${performance.attendance.daysExpected} expected days` : att.days ? `${att.present + att.late} of ${att.days} marked days` : "No roster yet"} />
+        <StatTile label="Late" value={performance?.attendance.late ?? att.late} tone={(performance?.attendance.late ?? att.late) > 2 ? "warn" : "default"} />
+        <StatTile label="Absent" value={performance?.attendance.absent ?? att.absent} tone={(performance?.attendance.absent ?? att.absent) > 1 ? "bad" : "default"} />
+        <StatTile label={`${cap(T.tasks)} done`} value={performance ? `${performance.tasks.completed}/${performance.tasks.assigned}` : `${done}/${tasks.length}`} hint={performance ? `${performance.tasks.onTime} on time · ${performance.tasks.rework} rework` : supervisorDid ? `${supervisorDid} done by the supervisor, not counted` : "Where they were on the team"} />
       </div>
 
       <div className="grid gap-5 lg:grid-cols-2">

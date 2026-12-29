@@ -1,4 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { getKpi } from "@/api/supervisor-kpi/client";
 import { periodLabel } from "@/api/supervisor-kpi/dates";
 import { useWorkforce } from "./store";
 import KpiBreakdown from "./KpiBreakdown";
@@ -12,9 +14,15 @@ const KpiPage: React.FC = () => {
   const sups = w.supervisors.filter((s) => s.status === "active");
   const [sel, setSel] = useState<string>("");
   const selected = sups.find((s) => s.id === sel) ?? sups[0];
+  const scoresQuery = useQuery({
+    queryKey: ["workforce-supervisor", "kpi", w.period, sups.map((s) => s.id)],
+    enabled: sups.length > 0,
+    queryFn: () => Promise.all(sups.map((s) => getKpi({ supervisor_id: s.id, period: w.period }))),
+  });
+  const serverScores = new Map((scoresQuery.data ?? []).map((result: any) => [result.supervisorId, result]));
 
   const rows = sups
-    .map((s) => ({ s, kpi: w.kpiFor(s.id) }))
+    .map((s) => ({ s, kpi: serverScores.get(s.id) ?? w.kpiFor(s.id) }))
     .sort((a, b) => (b.kpi.score ?? -1) - (a.kpi.score ?? -1));
   const manual = metrics.filter((m) => m.source === "manual");
 
@@ -64,7 +72,7 @@ const KpiPage: React.FC = () => {
       {selected && (
         <div className="grid gap-5 lg:grid-cols-3">
           <Panel title={`${selected.name} — how the score is built`} className="lg:col-span-2" actions={<Link className="text-xs font-medium text-[#1658E5]" to={`${BASE}/supervisors/${selected.id}`}>Profile</Link>}>
-            <KpiBreakdown result={w.kpiFor(selected.id)} />
+            <KpiBreakdown result={serverScores.get(selected.id) ?? w.kpiFor(selected.id)} />
           </Panel>
 
           <Panel title="Manager scores" subtitle={`Judgement-based metrics for ${periodLabel(w.period)}`}>
@@ -74,7 +82,8 @@ const KpiPage: React.FC = () => {
               <div className="space-y-4">
                 {manual.map((m) => {
                   const existing = w.manualScores.find((x) => x.supervisorId === selected.id && x.metricId === m.id && x.period === w.period);
-                  return <ManualScoreRow key={`${selected.id}-${m.id}-${w.period}`} label={m.label} initial={existing?.score} initialNote={existing?.note}
+                  const serverComponent = serverScores.get(selected.id)?.components?.find((x: any) => x.metricId === m.id);
+                  return <ManualScoreRow key={`${selected.id}-${m.id}-${w.period}`} label={m.label} initial={existing?.score ?? serverComponent?.achievement} initialNote={existing?.note}
                     onSave={(score, note) => w.setManualScore(selected.id, m.id, w.period, score, note)} />;
                 })}
               </div>
@@ -89,6 +98,7 @@ const KpiPage: React.FC = () => {
 const ManualScoreRow: React.FC<{ label: string; initial?: number; initialNote?: string; onSave: (score: number, note?: string) => void }> = ({ label, initial, initialNote, onSave }) => {
   const [score, setScore] = useState(initial === undefined ? "" : String(initial));
   const [note, setNote] = useState(initialNote ?? "");
+  useEffect(() => { setScore(initial === undefined ? "" : String(initial)); setNote(initialNote ?? ""); }, [initial, initialNote]);
   const n = Number(score);
   const ok = score !== "" && n >= 0 && n <= 100;
   return (

@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Plus, Search } from "lucide-react";
+import { getTeamKpi } from "@/api/supervisor-kpi/client";
 import { periodLabel } from "@/api/supervisor-kpi/dates";
 import type { SupervisorStatus } from "@/api/supervisor-kpi/types";
 import { useWorkforce } from "./store";
@@ -15,6 +17,11 @@ const Supervisors: React.FC = () => {
   const [adding, setAdding] = useState(false);
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<"all" | SupervisorStatus>("all");
+  const scoresQuery = useQuery({
+    queryKey: ["workforce-supervisor", "kpi-team", w.period],
+    queryFn: () => getTeamKpi(w.period),
+  });
+  const scores = new Map((scoresQuery.data ?? []).map((row: any) => [row.supervisorId, row.score]));
 
   useEffect(() => {
     if (params.get("new")) {
@@ -32,7 +39,7 @@ const Supervisors: React.FC = () => {
           s,
           team: w.workers.filter((x) => x.supervisorId === s.id && x.status === "active").length,
           open: w.tasks.filter((t) => t.supervisorId === s.id && ["assigned", "in_progress", "rework", "on_hold", "under_review"].includes(t.status)).length,
-          score: s.status === "active" ? w.kpiFor(s.id).score : null,
+          score: s.status === "active" ? (scores.get(s.id) as number | null | undefined) ?? w.kpiFor(s.id).score : null,
           places: s.locationIds.map((id) => w.locations.find((l) => l.id === id)?.name).filter(Boolean) as string[],
         })),
     [w, q, status],

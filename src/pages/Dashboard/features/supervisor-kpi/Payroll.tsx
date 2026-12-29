@@ -127,7 +127,7 @@ const Payroll: React.FC = () => {
                     <div className="space-y-4 border-t border-gray-50 bg-gray-50/50 px-4 py-4">
                       <div className="grid gap-3 sm:grid-cols-3">
                         <Field label="Fixed pay"><input type="number" min={0} disabled={locked} className={inputCls} value={r.fixedPay} onChange={(e) => w.updatePayroll(r.id, { fixedPay: Math.max(0, Number(e.target.value)) })} /></Field>
-                        <Field label="Maximum bonus"><input type="number" min={0} disabled={locked} className={inputCls} value={r.maxBonus} onChange={(e) => { w.updatePayroll(r.id, { maxBonus: Math.max(0, Number(e.target.value)) }); w.recalcPayroll(r.id); }} /></Field>
+                        <Field label="Maximum bonus"><input type="number" min={0} disabled={locked} className={inputCls} value={r.maxBonus} onChange={(e) => w.updatePayroll(r.id, { maxBonus: Math.max(0, Number(e.target.value)) })} /></Field>
                         <div className="space-y-1"><span className="text-xs font-medium text-gray-700">Bonus earned</span><div className="pt-1.5 text-sm font-semibold">{money(r.bonus)}</div>
                           <p className="text-[11px] text-gray-400">{r.status === "pending" ? `Live from KPI ${r.kpiScore === null ? "N/A" : r.kpiScore.toFixed(0)} (${w.config.pay.bonusMode}). Locked at approval.` : "Locked at approval."}</p></div>
                       </div>

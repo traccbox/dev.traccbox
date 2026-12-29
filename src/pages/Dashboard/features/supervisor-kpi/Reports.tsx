@@ -1,10 +1,10 @@
 import React, { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ChevronDown, ChevronUp, Plus } from "lucide-react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { ymd } from "@/api/supervisor-kpi/dates";
 import type { ReportReviewStatus } from "@/api/supervisor-kpi/types";
 import { useWorkforce } from "./store";
-import ReportForm, { formatAnswer } from "./ReportForm";
+import { formatAnswer } from "./ReportForm";
 import { displayStatus } from "@/api/supervisor-kpi/attendance";
 import { AttendanceDisplayPill, SOURCE_LABEL, fmtTime, SiteBadge, Avatar, Empty, Panel, Pill, ReviewPill, btnDanger, btnGhost, btnPrimary, cap, inputCls, lower, useTerms, WEEKDAY_NAMES, selectCls } from "./ui";
 
@@ -12,7 +12,6 @@ const Reports: React.FC = () => {
   const w = useWorkforce();
   const T = useTerms();
   const [params, setParams] = useSearchParams();
-  const [filing, setFiling] = useState<string | null | undefined>(undefined); // undefined = closed, null = open w/o supervisor
   const [expanded, setExpanded] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [sup, setSup] = useState("all");
@@ -38,7 +37,7 @@ const Reports: React.FC = () => {
       <Panel
         title="Today’s reporting"
         subtitle={isRequiredDay ? `Reports are due by ${String(w.config.report.cutoffHour).padStart(2, "0")}:59 · required ${required}` : `Not a required reporting day · required ${required}`}
-        actions={<button className={btnPrimary} onClick={() => setFiling(null)}><Plus className="h-4 w-4" /> File on behalf</button>}
+        actions={null}
         bodyClassName="p-0"
       >
         {active.length === 0 ? <Empty title={`No active ${lower(T.supervisors)}`} /> : (
@@ -49,7 +48,7 @@ const Reports: React.FC = () => {
                 <li key={s.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
                   <span className="flex items-center gap-3"><Avatar name={s.name} />{s.name}</span>
                   {r ? <span className="flex items-center gap-2 text-xs text-gray-500">{r.workersPresent}/{r.workersAssigned} present <ReviewPill status={r.reviewStatus} /></span>
-                    : isRequiredDay ? <span className="flex items-center gap-2"><Pill tone="amber">Not filed</Pill><button className="text-xs font-medium text-[#1658E5]" onClick={() => setFiling(s.id)}>File for them</button></span>
+                    : isRequiredDay ? <span className="flex items-center gap-2"><Pill tone="amber">Not filed</Pill><span className="text-xs text-gray-400">Submit from the supervisor app</span></span>
                     : <span className="text-xs text-gray-400">—</span>}
                 </li>
               );
@@ -132,7 +131,6 @@ const Reports: React.FC = () => {
                         <button className={btnDanger} disabled={!(notes[r.id] ?? "").trim()} onClick={() => w.reviewReport(r.id, "returned", notes[r.id])}>Return for correction</button>
                       </div>
                     )}
-                    {r.reviewStatus === "returned" && <button className={btnGhost} onClick={() => setFiling(r.supervisorId)}>File corrected report</button>}
                   </div>
                 )}
               </div>
@@ -141,7 +139,6 @@ const Reports: React.FC = () => {
         </div>
       )}
 
-      <ReportForm open={filing !== undefined} onClose={() => setFiling(undefined)} supervisorId={filing ?? undefined} />
     </div>
   );
 };

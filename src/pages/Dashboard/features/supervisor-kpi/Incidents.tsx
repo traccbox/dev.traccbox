@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Plus } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { IncidentSeverity, IncidentStatus } from "@/api/supervisor-kpi/types";
 import { INCIDENT_PENALTY } from "@/api/supervisor-kpi/kpi";
+import { incidentStats } from "@/api/supervisor-kpi/client";
 import { useWorkforce } from "./store";
 import { Empty, Field, INCIDENT_STATUS, IncidentStatusPill, Panel, SEVERITY, SeverityPill, SiteBadge, StatTile, areaCls, btnGhost, btnPrimary, cap, fmtDateTime, inputCls, lower, useTerms, selectCls } from "./ui";
 
@@ -17,6 +19,11 @@ const Incidents: React.FC = () => {
   const [params, setParams] = useSearchParams();
   const [logging, setLogging] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
+  const statsQuery = useQuery({
+    queryKey: ["workforce-supervisor", "incident-stats", w.period],
+    queryFn: () => incidentStats(w.period),
+  });
+  const stats = statsQuery.data;
 
   const status = params.get("status") ?? "all";
   const severity = params.get("severity") ?? "all";
@@ -43,10 +50,10 @@ const Incidents: React.FC = () => {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile label="Still open" value={open.length} tone={open.length ? "warn" : "good"} hint="Open or being looked at" to="?status=open" />
-        <StatTile label="Serious and open" value={serious.length} tone={serious.length ? "bad" : "good"} hint="High or critical" />
-        <StatTile label="Logged this month" value={thisMonth} hint="Counts toward the scorecard when enabled" />
-        <StatTile label="Closed" value={w.incidents.filter((i) => i.status === "closed").length} hint="With a recorded outcome" />
+        <StatTile label="Still open" value={stats?.open ?? open.length} tone={(stats?.open ?? open.length) ? "warn" : "good"} hint="Open or being looked at" to="?status=open" />
+        <StatTile label="Serious and open" value={stats?.criticalOpen ?? serious.length} tone={(stats?.criticalOpen ?? serious.length) ? "bad" : "good"} hint="Critical incidents" />
+        <StatTile label="Logged this month" value={stats?.total ?? thisMonth} hint="Counts toward the scorecard when enabled" />
+        <StatTile label="Closed" value={stats?.closed ?? w.incidents.filter((i) => i.status === "closed").length} hint="With a recorded outcome" />
       </div>
 
       <Panel bodyClassName="p-3">
@@ -113,10 +120,14 @@ const LogSheet: React.FC<{ open: boolean; onClose: () => void; onLogged: (id: st
   const valid = !!sup && !!loc && !!type && !!title.trim();
 
   const reset = () => { setSup(""); setLoc(""); setType(""); setSeverity("low"); setTitle(""); setDescription(""); };
-  const submit = () => {
-    const i = w.addIncident({ supervisorId: sup, locationId: loc, type, severity, title: title.trim(), description: description.trim() });
-    toast.success(`${i.code} logged`);
-    reset(); onClose(); onLogged(i.id);
+  const submit = async () => {
+    try {
+      const i = await w.addIncident({ supervisorId: sup, locationId: loc, type, severity, title: title.trim(), description: description.trim() });
+      toast.success(`${i.code} logged`);
+      reset(); onClose(); onLogged(i.id);
+    } catch (error: any) {
+      toast.error(error?.response?.data?.message ?? "Could not log the incident");
+    }
   };
 
   return (

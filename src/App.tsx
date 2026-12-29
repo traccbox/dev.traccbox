@@ -110,7 +110,7 @@ const App = () => (
                   element={gate("core_dashboard_report", "view_dashboard", <LocationTracking />)}
                 />
                 <Route path="work-areas" element={gate("work_area_management", "view_work_areas", <WorkAreas />)} />
-                <Route path="workforce-supervisor/*" element={gate("order_task_management", "view_orders", <WorkforceSupervisor />)} />
+                <Route path="workforce-supervisor/*" element={gate("workforce_supervisor", "view_workforce", <WorkforceSupervisor />)} />
                 <Route path="performance/logs" element={gate("core_dashboard_report", "view_reports", <PerformanceLogs />)} />
                 <Route path="performance/reports" element={gate("core_dashboard_report", "view_reports", <Reports />)} />
                 <Route path="travel-monitoring" element={gate("core_dashboard_report", "view_dashboard", <TravelMonitoring />)} />
