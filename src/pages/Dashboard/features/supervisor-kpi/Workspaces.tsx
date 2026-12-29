@@ -1,7 +1,6 @@
 import React from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { Plus } from "lucide-react";
 import { getPreset } from "@/api/supervisor-kpi/presets";
 import type { Workspace } from "@/api/supervisor-kpi/types";
 import { useWorkforce } from "./store";
@@ -27,8 +26,12 @@ const Workspaces: React.FC = () => {
       requireText: w.name,
     });
     if (ok) {
-      deleteWorkspace(w.id);
-      toast.success(`${w.name} deleted`);
+      try {
+        await deleteWorkspace(w.id);
+        toast.success(`${w.name} deleted`);
+      } catch (error: any) {
+        toast.error(error?.response?.data?.message ?? `Could not delete ${w.name}`);
+      }
     }
   };
 
@@ -39,7 +42,6 @@ const Workspaces: React.FC = () => {
           <h2 className="text-base font-semibold text-gray-900">Your workspaces ({workspaces.length})</h2>
           <p className="text-xs text-gray-500">Each one keeps its own wording, people, tasks, reports, scorecard and payroll.</p>
         </div>
-        <button className={btnPrimary} onClick={() => nav(`${BASE}/workspaces/new`)}><Plus className="h-4 w-4" /> Add another industry</button>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">

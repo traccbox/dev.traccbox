@@ -1,5 +1,5 @@
 import React from "react";
-import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import PageHeader from "@/components/dashboard/PageHeader";
 import { WorkforceProvider, useWorkforce } from "./store";
 import { ConfirmProvider } from "./Confirm";
@@ -21,13 +21,15 @@ import Workspaces from "./Workspaces";
 import WorkspaceSwitcher from "./WorkspaceSwitcher";
 
 const Shell: React.FC = () => {
-  const { id, workspaces, config } = useWorkforce();
-  const { pathname } = useLocation();
+  const { id, workspaces, config, loading, loadError, refresh } = useWorkforce();
   const T = config.terms;
   useWorkAreaSync();
 
-  // First visit, or adding a further workspace: the setup flow takes the whole page.
-  if (workspaces.length === 0 || pathname.replace(/\/$/, "") === `${BASE}/workspaces/new`) {
+  if (loading && workspaces.length === 0) return <div className="p-6 text-sm text-gray-500">Loading workforce data…</div>;
+  if (loadError && workspaces.length === 0) return <div className="m-6 rounded-xl border border-red-200 bg-white p-5"><p className="text-sm text-red-700">{loadError}</p><button className="mt-3 text-sm font-medium text-blue-700" onClick={() => void refresh()}>Try again</button></div>;
+
+  // The API supports one active workforce workspace per company.
+  if (workspaces.length === 0) {
     return (
       <div className="p-4 md:p-6">
         <Onboarding />

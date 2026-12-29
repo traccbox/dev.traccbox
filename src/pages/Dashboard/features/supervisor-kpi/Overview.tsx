@@ -1,4 +1,6 @@
 import React, { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { getOverview } from "@/api/supervisor-kpi/client";
 import { Link } from "react-router-dom";
 import { AlertTriangle, ArrowRight, CheckCircle2 } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -16,6 +18,11 @@ const Overview: React.FC = () => {
   const T = useTerms();
   const now = new Date();
   const today = ymd(now);
+  const overviewQuery = useQuery({
+    queryKey: ["workforce-supervisor", "overview", w.period],
+    queryFn: () => getOverview(w.period),
+  });
+  const apiOverview = overviewQuery.data;
 
   const m = useMemo(() => {
     const activeSups = w.supervisors.filter((s) => s.status === "active");
@@ -86,15 +93,21 @@ const Overview: React.FC = () => {
   if (m.payPending.length) alerts.push({ tone: "warn", text: `${m.payPending.length} payroll record${m.payPending.length > 1 ? "s" : ""} awaiting approval for ${periodLabel(w.period)}`, to: `${BASE}/payroll` });
   if (m.invited.length) alerts.push({ tone: "warn", text: `${m.invited.length} ${lower(m.invited.length === 1 ? T.supervisor : T.supervisors)} haven’t joined the mobile app yet`, to: `${BASE}/supervisors` });
 
-  const attendanceToday = m.assigned ? Math.round((m.present / m.assigned) * 100) : null;
+  const attendanceAssigned = apiOverview?.today?.attendance?.assigned ?? m.assigned;
+  const attendancePresent = apiOverview?.today?.attendance?.present ?? m.present;
+  const attendanceToday = attendanceAssigned ? Math.round((attendancePresent / attendanceAssigned) * 100) : null;
+  const serverSupervisors = apiOverview?.supervisors;
+  const ranking = serverSupervisors?.length
+    ? [...serverSupervisors].sort((a: any, b: any) => (b.score ?? -1) - (a.score ?? -1)).map((row: any) => ({ s: w.supervisors.find((s) => s.id === row.supervisorId) ?? { id: row.supervisorId, name: row.name }, score: row.score }))
+    : m.board;
 
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <StatTile label={`Active ${lower(T.supervisors)}`} value={m.activeSups.length} hint={`${w.workers.filter((x) => x.status === "active").length} ${lower(T.workers)} in teams`} to={`${BASE}/supervisors`} />
-        <StatTile label={`Open ${lower(T.tasks)}`} value={m.openTasks.length} hint={`${m.review.length} awaiting review`} to={`${BASE}/tasks`} />
-        <StatTile label="Open incidents" value={m.openIncidents.length} tone={m.seriousIncidents.length ? "bad" : m.openIncidents.length ? "warn" : "good"} hint={m.seriousIncidents.length ? `${m.seriousIncidents.length} serious` : "None serious"} to={`${BASE}/incidents?status=open`} />
-        <StatTile label="Overdue" value={m.overdue.length} tone={m.overdue.length ? "bad" : "good"} hint={m.overdue.length ? "Needs attention" : "All on schedule"} to={`${BASE}/tasks?filter=overdue`} />
+        <StatTile label={`Active ${lower(T.supervisors)}`} value={serverSupervisors?.length ?? m.activeSups.length} hint={`${w.workers.filter((x) => x.status === "active").length} ${lower(T.workers)} in teams`} to={`${BASE}/supervisors`} />
+        <StatTile label={`Open ${lower(T.tasks)}`} value={apiOverview ? apiOverview.tasks.assigned + apiOverview.tasks.inProgress + apiOverview.tasks.underReview : m.openTasks.length} hint={`${apiOverview?.tasks.underReview ?? m.review.length} awaiting review`} to={`${BASE}/tasks`} />
+        <StatTile label="Open incidents" value={apiOverview?.incidents.open ?? m.openIncidents.length} tone={apiOverview?.incidents.criticalOpen ? "bad" : m.openIncidents.length ? "warn" : "good"} hint={apiOverview?.incidents.criticalOpen ? `${apiOverview.incidents.criticalOpen} critical` : "None critical"} to={`${BASE}/incidents?status=open`} />
+        <StatTile label="Overdue" value={apiOverview?.tasks.overdue ?? m.overdue.length} tone={(apiOverview?.tasks.overdue ?? m.overdue.length) ? "bad" : "good"} hint={(apiOverview?.tasks.overdue ?? m.overdue.length) ? "Needs attention" : "All on schedule"} to={`${BASE}/tasks?filter=overdue`} />
         <StatTile
           label="Attendance today"
           value={attendanceToday === null ? "—" : `${attendanceToday}%`}
@@ -129,7 +142,7 @@ const Overview: React.FC = () => {
 
         <Panel title={`${cap(T.supervisor)} ranking`} subtitle={periodLabel(w.period)} actions={<Link to={`${BASE}/kpi`} className="text-xs font-medium text-[#1658E5]">Scorecards</Link>} bodyClassName="p-0">
           <ul className="divide-y divide-gray-50">
-            {m.board.slice(0, 6).map(({ s, score }, i) => (
+            {ranking.slice(0, 6).map(({ s, score }, i) => (
               <li key={s.id}>
                 <Link to={`${BASE}/supervisors/${s.id}`} className="flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-gray-50">
                   <span className="w-4 text-xs text-gray-400">{i + 1}</span>
@@ -138,7 +151,7 @@ const Overview: React.FC = () => {
                 </Link>
               </li>
             ))}
-            {m.board.length === 0 && <li className="px-4 py-6 text-center text-xs text-gray-400">No active {lower(T.supervisors)}.</li>}
+            {ranking.length === 0 && <li className="px-4 py-6 text-center text-xs text-gray-400">No active {lower(T.supervisors)}.</li>}
           </ul>
         </Panel>
       </div>

@@ -1,18 +1,17 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { currentPeriod } from "@/api/supervisor-kpi/dates";
 import { getSupervisorKpi } from "@/api/supervisor-kpi/kpi";
 import { calculateBonus } from "@/api/supervisor-kpi/payroll";
-import { buildSampleData, emptyWorkspaceData, uid } from "@/api/supervisor-kpi/presets";
+import { emptyWorkspaceData, uid } from "@/api/supervisor-kpi/presets";
 import {
-  addWorkspace,
-  createWorkspace as buildWorkspace,
-  loadRoot,
-  removeWorkspace,
   syncWorkAreaLocations,
   type NewWorkspaceInput,
 } from "@/api/supervisor-kpi/workspaces";
 import { approvalBlocker, autoCheck, defaultVerification, verificationOf } from "@/api/supervisor-kpi/accountability";
 import { routinesDue, taskFromRoutine } from "@/api/supervisor-kpi/routines";
+import * as workforceApi from "@/api/supervisor-kpi/client";
+import { toast } from "sonner";
+import { useQueryClient } from "@tanstack/react-query";
 import type {
   DailyReport,
   Incident,
@@ -36,22 +35,14 @@ import type {
 } from "@/api/supervisor-kpi/types";
 
 /**
- * Workspace store. A company can run several independent workspaces (one per
- * business line / industry); every action below applies to the active one.
+ * Workspace store. The Workforce API currently supports one workspace per
+ * company, and every action below applies to that active workspace.
  *
- * Until the backend exists this persists to localStorage. Each action maps to
- * one future API call, so swapping persistence for HTTP changes no screen.
+ * The Workforce API owns persisted state. This provider adapts the API's
+ * camel-cased domain records to the existing screen model and refreshes after
+ * each mutation so the server response remains authoritative.
  */
-const STORAGE_KEY = "workforce-supervisor:v4";
-const LEGACY_KEY = "workforce-supervisor:v2";
-
-const load = (): WorkspaceRoot => {
-  try {
-    return loadRoot(localStorage.getItem(STORAGE_KEY), localStorage.getItem(LEGACY_KEY));
-  } catch {
-    return { activeId: null, workspaces: [] };
-  }
-};
+const load = (): WorkspaceRoot => ({ activeId: null, workspaces: [] });
 
 /** Stand-in while no workspace exists (only the onboarding screen renders then). */
 const NONE: Workspace = { ...emptyWorkspaceData(), id: "", name: "", createdAt: "" };
@@ -102,31 +93,32 @@ export type NewRoutineInput = Omit<RoutineSchedule, "id" | "createdAt" | "active
 type NewReportInput = Omit<DailyReport, "id" | "submittedAt" | "reviewStatus" | "source">;
 
 interface Store extends Workspace {
+  loading: boolean;
+  loadError: string | null;
+  refresh: () => Promise<void>;
   workspaces: Workspace[];
   period: string;
   setPeriod: (p: string) => void;
   kpiFor: (supervisorId: string, period?: string) => SupervisorKpiResult;
 
-  createWorkspace: (input: NewWorkspaceInput) => void;
+  createWorkspace: (input: NewWorkspaceInput) => Promise<void>;
   switchWorkspace: (id: string) => void;
   renameWorkspace: (id: string, name: string) => void;
-  deleteWorkspace: (id: string) => void;
-  reloadSampleData: () => void;
+  deleteWorkspace: (id: string) => Promise<void>;
   updateConfig: (fn: (c: WorkspaceConfig) => WorkspaceConfig) => void;
 
-  linkLocations: (locations: WorkLocation[]) => void;
+  linkLocations: (locations: WorkLocation[]) => Promise<void>;
   unlinkLocation: (id: string) => void;
   syncWorkAreas: (fresh: WorkLocation[], complete: boolean) => void;
   saveTemplate: (t: Partial<TaskTemplate> & { name: string; unit: string }) => void;
   removeTemplate: (id: string) => void;
 
-  addSupervisor: (s: NewSupervisorInput) => Supervisor;
+  addSupervisor: (s: NewSupervisorInput) => Promise<Supervisor>;
   updateSupervisor: (id: string, patch: Partial<Supervisor>) => void;
   resendInvite: (id: string) => void;
-  addWorker: (w: { name: string; phone?: string; supervisorId: string; locationId?: string }) => void;
   updateWorker: (id: string, patch: Partial<Worker>) => void;
 
-  addTask: (t: NewTaskInput) => OperationalTask;
+  addTask: (t: NewTaskInput) => Promise<OperationalTask>;
   updateTask: (id: string, patch: Partial<OperationalTask>) => void;
   logProgress: (id: string, increment: number, note: string, evidence: string[]) => void;
   setTaskStatus: (id: string, status: TaskStatus) => void;
@@ -138,7 +130,7 @@ interface Store extends Workspace {
   returnTask: (id: string, reason: string) => void;
   toggleChecklist: (taskId: string, itemId: string) => void;
 
-  addIncident: (i: NewIncidentInput) => Incident;
+  addIncident: (i: NewIncidentInput) => Promise<Incident>;
   updateIncident: (id: string, patch: Partial<Incident>) => void;
   setIncidentStatus: (id: string, status: IncidentStatus, resolution?: string) => void;
 
@@ -165,17 +157,44 @@ interface Store extends Workspace {
 const Ctx = createContext<Store | null>(null);
 
 export const WorkforceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const queryClient = useQueryClient();
   const [root, setRoot] = useState<WorkspaceRoot>(load);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const configTimer = useRef<number | undefined>(undefined);
+  const payrollTimers = useRef(new Map<string, number>());
   const data = root.workspaces.find((w) => w.id === root.activeId) ?? NONE;
   const [period, setPeriod] = useState(currentPeriod());
 
-  useEffect(() => {
+  const refresh = useCallback(async (workspaceId?: string, requestedPeriod = period) => {
+    setLoading(true);
+    setLoadError(null);
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(root));
-    } catch {
-      /* storage full / blocked — the session still works */
+      const listed = await workforceApi.listWorkspaces();
+      const selected = listed.find((w: any) => w.id === workspaceId) ?? listed[0];
+      if (!selected?.id) {
+        setRoot({ activeId: null, workspaces: [] });
+        return;
+      }
+      await workforceApi.activateWorkspace(selected.id);
+      const loaded = await workforceApi.loadWorkspace(selected.id, selected, requestedPeriod);
+      setRoot({ activeId: selected.id, workspaces: [loaded] });
+      await queryClient.invalidateQueries({ queryKey: ["workforce-supervisor"] });
+    } catch (error: any) {
+      setLoadError(error?.response?.data?.message ?? "Could not load Workforce & Supervisor data.");
+    } finally {
+      setLoading(false);
     }
-  }, [root]);
+  }, [period, queryClient]);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const commit = useCallback((request: () => Promise<unknown>, workspaceId?: string) => {
+    void request().then(() => refresh(workspaceId)).catch((error: any) => {
+      toast.error(error?.response?.data?.message ?? "The change could not be saved.");
+      void refresh(workspaceId);
+    });
+  }, [refresh]);
 
   /** Apply a change to the active workspace only. */
   const patch = useCallback(
@@ -213,37 +232,41 @@ export const WorkforceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
     return {
       ...data,
+      loading,
+      loadError,
+      refresh: () => refresh(data.id || undefined),
       workspaces: root.workspaces,
       period,
       setPeriod,
       kpiFor,
 
-      createWorkspace: (input) => {
-        const ws = buildWorkspace(input);
-        setRoot((r) => addWorkspace(r, ws));
+      createWorkspace: async (input) => {
+        const created = await workforceApi.createWorkspace({ name: input.name, industry: input.industry, currency: input.currency });
+        await refresh(created.id);
       },
-      switchWorkspace: (id) => setRoot((r) => ({ ...r, activeId: id })),
-      renameWorkspace: (id, name) =>
-        setRoot((r) => ({ ...r, workspaces: r.workspaces.map((w) => (w.id === id ? { ...w, name } : w)) })),
-      deleteWorkspace: (id) => setRoot((r) => removeWorkspace(r, id)),
-      reloadSampleData: () =>
-        patch((d) => ({
-          ...buildSampleData(d.config.industry, d.config, d.templates),
-          manualScores: [],
-          payroll: [],
-        })),
-      updateConfig: (fn) => patch((d) => ({ config: fn(d.config) })),
+      switchWorkspace: (id) => commit(() => workforceApi.activateWorkspace(id), id),
+      renameWorkspace: (id, name) => commit(() => workforceApi.renameWorkspace(id, name), id),
+      deleteWorkspace: async (id) => { await workforceApi.deleteWorkspace(id); await refresh(); },
+      updateConfig: (fn) => {
+        const config = fn(data.config);
+        patch(() => ({ config }));
+        if (configTimer.current) window.clearTimeout(configTimer.current);
+        configTimer.current = window.setTimeout(() => commit(() => workforceApi.patchConfig(data.id, config), data.id), 400);
+      },
 
-      linkLocations: (incoming) =>
+      linkLocations: async (incoming) => {
+        if (incoming.length === 0) return;
         patch((d) => {
           const fresh = incoming.filter((l) => !d.locations.some((x) => x.id === l.id));
           return fresh.length ? { locations: [...d.locations, ...fresh] } : {};
-        }),
-      unlinkLocation: (id) =>
-        patch((d) => ({ locations: d.locations.filter((l) => l.id !== id) })),
+        });
+        await workforceApi.linkLocations(data.id, incoming.map((l) => l.id));
+        await refresh(data.id);
+      },
+      unlinkLocation: (id) => { patch((d) => ({ locations: d.locations.filter((l) => l.id !== id) })); commit(() => workforceApi.unlinkLocation(data.id, id), data.id); },
       syncWorkAreas,
       saveTemplate: (tpl) =>
-        patch((d) =>
+        { patch((d) =>
           tpl.id
             ? { templates: d.templates.map((x) => (x.id === tpl.id ? { ...x, ...tpl } : x)) }
             : {
@@ -252,44 +275,32 @@ export const WorkforceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                   { id: uid("tpl"), requiresReview: true, requiresEvidence: false, checklist: [], ...tpl } as TaskTemplate,
                 ],
               },
-        ),
-      removeTemplate: (id) => patch((d) => ({ templates: d.templates.filter((x) => x.id !== id) })),
+        ); commit(() => workforceApi.saveTemplate(data.id, tpl), data.id); },
+      removeTemplate: (id) => { patch((d) => ({ templates: d.templates.filter((x) => x.id !== id) })); commit(() => workforceApi.deleteTemplate(data.id, id), data.id); },
 
-      addSupervisor: (s) => {
-        const now = new Date().toISOString();
-        const status = s.status ?? "invited";
-        const sup: Supervisor = { id: uid("sup"), ...s, status, invitedAt: now, activatedAt: status === "active" ? now : undefined, createdAt: now };
-        patch((d) => ({ supervisors: [...d.supervisors, sup] }));
-        return sup;
+      addSupervisor: async (s) => {
+        const created = await workforceApi.addSupervisor({ staffId: s.staffId, locationIds: s.locationIds, fixedPay: s.fixedPay, maxBonus: s.maxBonus, title: s.title, employeeCode: s.employeeCode, notes: s.notes });
+        await refresh(data.id);
+        return created as Supervisor;
       },
       updateSupervisor: (id, p) =>
-        patch((d) => ({ supervisors: d.supervisors.map((s) => (s.id === id ? { ...s, ...p } : s)) })),
+        { patch((d) => ({ supervisors: d.supervisors.map((s) => (s.id === id ? { ...s, ...p } : s)) })); const allowed = { employeeCode: p.employeeCode, title: p.title, locationIds: p.locationIds, fixedPay: p.fixedPay, maxBonus: p.maxBonus, notes: p.notes, status: p.status }; commit(() => workforceApi.updateSupervisor(id, allowed), data.id); },
       resendInvite: (id) =>
-        patch((d) => ({
+        { patch((d) => ({
           supervisors: d.supervisors.map((s) => (s.id === id ? { ...s, invitedAt: new Date().toISOString() } : s)),
-        })),
-      addWorker: (w) =>
-        patch((d) => ({ workers: [...d.workers, { id: uid("wrk"), status: "active", ...w }] })),
+        })); commit(() => workforceApi.inviteSupervisor(id), data.id); },
       updateWorker: (id, p) =>
-        patch((d) => ({ workers: d.workers.map((w) => (w.id === id ? { ...w, ...p } : w)) })),
+        { patch((d) => ({ workers: d.workers.map((w) => (w.id === id ? { ...w, ...p } : w)) })); commit(() => workforceApi.updateWorker(id, p), data.id); },
 
-      addTask: (input) => {
-        const now = new Date().toISOString();
-        const maxN = data.tasks.reduce((m, t) => Math.max(m, Number(t.code.replace(/\D/g, "")) || 0), 1000);
-        const task: OperationalTask = {
-          id: uid("tsk"), code: `TSK-${maxN + 1}`, ...input,
-          verification: input.verification ?? defaultVerification(input),
-          checklist: input.checklist.map((label) => ({ id: uid("chk"), label, done: false })),
-          submittedOutput: 0, reviewedOutput: 0, approvedOutput: 0, status: "assigned",
-          progress: [], reworkCount: 0, createdAt: now, createdBy: "Admin",
-        };
-        patch((d) => ({ tasks: [task, ...d.tasks] }));
-        return task;
+      addTask: async (input) => {
+        const task = await workforceApi.createTask({ title: input.title, description: input.description, templateId: input.templateId, supervisorId: input.supervisorId, locationId: input.locationId, workerIds: input.workerIds, unit: input.unit, targetQuantity: input.targetQuantity, priority: input.priority, dueAt: input.dueAt });
+        await refresh(data.id);
+        return task as OperationalTask;
       },
-      updateTask: (id, p) => mapTask(id, (t) => ({ ...t, ...p })),
+      updateTask: (id, p) => { mapTask(id, (t) => ({ ...t, ...p })); commit(() => workforceApi.editTask(id, p), data.id); },
       // Progress is append-only: entries are never edited or removed.
       logProgress: (id, increment, note, evidence) =>
-        mapTask(id, (t) => {
+        { mapTask(id, (t) => {
           const cumulative = t.submittedOutput + increment;
           return {
             ...t,
@@ -300,9 +311,9 @@ export const WorkforceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               { id: uid("prg"), increment, cumulative, createdAt: new Date().toISOString(), recordedBy: "Admin (on behalf)", source: "dashboard", note, evidence, site: "unknown" },
             ],
           };
-        }),
+        }); commit(() => workforceApi.logTaskProgress(id, { increment, note, evidence }), data.id); },
       setTaskStatus: (id, status) =>
-        mapTask(id, (t) => ({ ...t, status, completedAt: status === "completed" ? new Date().toISOString() : t.completedAt })),
+        { mapTask(id, (t) => ({ ...t, status, completedAt: status === "completed" ? new Date().toISOString() : t.completedAt })); commit(() => workforceApi.taskStatus(id, status), data.id); },
       submitForReview: (id, opts) => {
         const t = data.tasks.find((x) => x.id === id);
         if (!t) return "failed";
@@ -330,6 +341,7 @@ export const WorkforceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           }
           return { ...x, status: "under_review", completion };
         });
+        commit(() => workforceApi.submitTask(id, { mode, reason: opts?.reason }), data.id);
         return outcome;
       },
       reviewTask: (id, approvedOutput, note) => {
@@ -343,47 +355,43 @@ export const WorkforceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           status: "completed", completedAt: now,
           completion: x.completion ? { ...x.completion, approvedById: ADMIN.id, approvedByName: ADMIN.name, approvedAt: now } : x.completion,
         }));
+        commit(() => workforceApi.reviewTask(id, { decision: "approve", approvedOutput, note }), data.id);
         return null;
       },
       recordInspection: (id, result, note) =>
-        mapTask(id, (t) => ({
+        { mapTask(id, (t) => ({
           ...t,
           inspection: { reason: t.inspection?.reason ?? "random", ...t.inspection, inspectorName: ADMIN.name, doneAt: new Date().toISOString(), result, note: note || undefined },
-        })),
+        })); commit(() => workforceApi.inspectTask(id, { result, note }), data.id); },
       returnTask: (id, reason) =>
-        mapTask(id, (t) => ({
+        { mapTask(id, (t) => ({
           ...t, reviewedOutput: t.submittedOutput, status: "rework", reviewNote: reason, reworkCount: t.reworkCount + 1,
-        })),
+        })); commit(() => workforceApi.reviewTask(id, { decision: "return", note: reason }), data.id); },
       toggleChecklist: (taskId, itemId) =>
-        mapTask(taskId, (t) => ({
+        { mapTask(taskId, (t) => ({
           ...t,
           checklist: t.checklist.map((c) =>
             c.id !== itemId ? c : c.done ? { ...c, done: false, doneAt: undefined, site: undefined } : { ...c, done: true, doneAt: new Date().toISOString(), site: "unknown" },
           ),
-        })),
+        })); commit(() => workforceApi.toggleTaskChecklist(taskId, itemId), data.id); },
 
-      addIncident: (input) => {
-        const maxN = data.incidents.reduce((m, x) => Math.max(m, Number(x.code.replace(/\D/g, "")) || 0), 0);
-        const inc: Incident = {
-          id: uid("inc"), code: `INC-${String(maxN + 1).padStart(3, "0")}`, ...input,
-          ownerId: input.ownerId ?? input.supervisorId,
-          reportedAt: new Date().toISOString(), reportedBy: "Admin (on behalf)", source: "dashboard", status: "open", site: "unknown",
-        };
-        patch((d) => ({ incidents: [inc, ...d.incidents] }));
-        return inc;
+      addIncident: async (input) => {
+        const incident = await workforceApi.createIncident(input);
+        await refresh(data.id);
+        return incident as Incident;
       },
-      updateIncident: (id, p) => patch((d) => ({ incidents: d.incidents.map((x) => (x.id === id ? { ...x, ...p } : x)) })),
+      updateIncident: (id, p) => { patch((d) => ({ incidents: d.incidents.map((x) => (x.id === id ? { ...x, ...p } : x)) })); commit(() => workforceApi.editIncident(id, p), data.id); },
       setIncidentStatus: (id, status, resolution) =>
-        patch((d) => ({
+        { patch((d) => ({
           incidents: d.incidents.map((x) =>
             x.id !== id ? x : { ...x, status, resolution: resolution ?? x.resolution, closedAt: status === "closed" ? new Date().toISOString() : undefined },
           ),
-        })),
+        })); commit(() => status === "closed" ? workforceApi.closeIncident(id, { resolution }) : workforceApi.editIncident(id, { status }), data.id); },
 
       addRoutine: (r) =>
-        patch((d) => ({ schedules: [...d.schedules, { id: uid("rtn"), ...r, active: true, createdAt: new Date().toISOString() }] })),
-      updateRoutine: (id, p) => patch((d) => ({ schedules: d.schedules.map((x) => (x.id === id ? { ...x, ...p } : x)) })),
-      removeRoutine: (id) => patch((d) => ({ schedules: d.schedules.filter((x) => x.id !== id) })),
+        { patch((d) => ({ schedules: [...d.schedules, { id: uid("rtn"), ...r, active: true, createdAt: new Date().toISOString() }] })); commit(() => workforceApi.createRoutine(r), data.id); },
+      updateRoutine: (id, p) => { patch((d) => ({ schedules: d.schedules.map((x) => (x.id === id ? { ...x, ...p } : x)) })); commit(() => workforceApi.editRoutine(id, p), data.id); },
+      removeRoutine: (id) => { patch((d) => ({ schedules: d.schedules.filter((x) => x.id !== id) })); commit(() => workforceApi.deleteRoutine(id), data.id); },
       generateRoutines: (date = new Date()) => {
         const due = routinesDue(data.schedules, data.tasks, date);
         if (due.length === 0) return 0;
@@ -396,31 +404,32 @@ export const WorkforceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             ...d.tasks,
           ],
         }));
+        commit(() => workforceApi.generateRoutines(date.toISOString().slice(0, 10)), data.id);
         return fresh.length;
       },
 
       addReport: (r) =>
-        patch((d) => ({
+        { patch((d) => ({
           reports: [
             // one report per supervisor per day: a new submission replaces a returned one
             ...d.reports.filter((x) => !(x.supervisorId === r.supervisorId && x.reportDate === r.reportDate)),
             { id: uid("rpt"), ...r, submittedAt: new Date().toISOString(), reviewStatus: "submitted", source: "dashboard" },
           ],
-        })),
+        })); commit(() => workforceApi.createReport(r), data.id); },
       reviewReport: (id, status, note) =>
-        patch((d) => ({
+        { patch((d) => ({
           reports: d.reports.map((r) =>
             r.id === id ? { ...r, reviewStatus: status, reviewNote: note || undefined, reviewedAt: new Date().toISOString() } : r,
           ),
-        })),
+        })); commit(() => workforceApi.reviewReport(id, { decision: status, note }), data.id); },
 
       setManualScore: (supervisorId, metricId, p, score, note) =>
-        patch((d) => ({
+        { patch((d) => ({
           manualScores: [
             ...d.manualScores.filter((m) => !(m.supervisorId === supervisorId && m.metricId === metricId && m.period === p)),
             { id: uid("ms"), supervisorId, metricId, period: p, score: Math.min(100, Math.max(0, score)), note, recordedAt: new Date().toISOString() },
           ],
-        })),
+        })); commit(() => workforceApi.saveManualScore({ supervisorId, metricId, period: p, score, note }), data.id); },
 
       generatePayroll: (p) => {
         const have = new Set(data.payroll.filter((r) => r.period === p).map((r) => r.supervisorId));
@@ -441,42 +450,45 @@ export const WorkforceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             ...fresh.filter((f) => !d.payroll.some((r) => r.period === f.period && r.supervisorId === f.supervisorId)),
           ],
         }));
+        commit(() => workforceApi.generatePayroll(p), data.id);
         return fresh.length;
       },
       recalcPayroll: (id) =>
-        patch((d) => ({
+        { patch((d) => ({
           payroll: d.payroll.map((r) => (r.id === id && r.status === "pending" ? { ...r, ...pricePayroll(d, r) } : r)),
-        })),
+        })); commit(() => workforceApi.recalculatePayroll(id), data.id); },
       updatePayroll: (id, p) =>
-        patch((d) => ({ payroll: d.payroll.map((r) => (r.id === id && r.status !== "paid" ? { ...r, ...p } : r)) })),
+        { const existing = data.payroll.find((r) => r.id === id); patch((d) => ({ payroll: d.payroll.map((r) => (r.id === id && r.status !== "paid" ? { ...r, ...p } : r)) }));
+          if (p.status === "pending" && existing?.status === "approved") commit(() => workforceApi.reopenPayroll(id, "Reopened for correction"), data.id);
+          else { const oldTimer = payrollTimers.current.get(id); if (oldTimer) window.clearTimeout(oldTimer); payrollTimers.current.set(id, window.setTimeout(() => commit(() => workforceApi.editPayroll(id, p), data.id), 400)); } },
       addPayItem: (id, kind, item) =>
-        patch((d) => ({
+        { patch((d) => ({
           payroll: d.payroll.map((r) =>
             r.id === id && r.status === "pending" ? { ...r, [kind]: [...r[kind], { id: uid("itm"), ...item }] } : r,
           ),
-        })),
+        })); commit(() => workforceApi.addPayrollItem(id, { kind, ...item }), data.id); },
       removePayItem: (id, kind, itemId) =>
-        patch((d) => ({
+        { patch((d) => ({
           payroll: d.payroll.map((r) =>
             r.id === id && r.status === "pending" ? { ...r, [kind]: r[kind].filter((i) => i.id !== itemId) } : r,
           ),
-        })),
+        })); commit(() => workforceApi.removePayrollItem(id, itemId), data.id); },
       approvePayroll: (ids) =>
-        patch((d) => ({
+        { patch((d) => ({
           payroll: d.payroll.map((r) => {
             if (!ids.includes(r.id) || r.status !== "pending") return r;
             // Freeze the KPI-based bonus at approval time.
             return { ...r, ...pricePayroll(d, r), status: "approved", approvedAt: new Date().toISOString() };
           }),
-        })),
+        })); commit(() => workforceApi.approvePayroll(ids), data.id); },
       markPaid: (id, reference) =>
-        patch((d) => ({
+        { patch((d) => ({
           payroll: d.payroll.map((r) =>
             r.id === id && r.status === "approved"
               ? { ...r, status: "paid", paidAt: new Date().toISOString(), paymentReference: reference }
               : r,
           ),
-        })),
+        })); commit(() => workforceApi.markPayrollPaid(id, reference), data.id); },
     };
   }, [data, root.workspaces, period, patch, kpiWith, syncWorkAreas]);
 

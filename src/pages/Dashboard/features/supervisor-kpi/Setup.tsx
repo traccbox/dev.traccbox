@@ -158,7 +158,7 @@ const Locations: React.FC = () => {
           <div className="space-y-3 border-b border-gray-100 bg-gray-50/60 p-4">
             <div className="max-w-xl bg-white"><LocationPicker othersOnly selected={picked} onChange={setPicked} onCreate={() => setCreating(true)} /></div>
             <div className="flex gap-2">
-              <button className={btnPrimary} disabled={!picked.length} onClick={() => { ws.linkLocations(toLink(picked)); toast.success(`${picked.length} added`); setPicked([]); setAdding(false); }}>Add selected{picked.length ? ` (${picked.length})` : ""}</button>
+              <button className={btnPrimary} disabled={!picked.length} onClick={async () => { try { await ws.linkLocations(toLink(picked)); toast.success(`${picked.length} added`); setPicked([]); setAdding(false); } catch (error: any) { toast.error(error?.response?.data?.message ?? "Could not link the selected locations"); } }}>Add selected{picked.length ? ` (${picked.length})` : ""}</button>
               <button className={btnGhost} onClick={() => setAdding(false)}>Cancel</button>
             </div>
           </div>
@@ -283,19 +283,10 @@ const PayAccess: React.FC = () => {
 };
 
 const DataTab: React.FC = () => {
-  const { id, name, reloadSampleData, deleteWorkspace } = useWorkforce();
+  const { id, name, deleteWorkspace } = useWorkforce();
   const confirm = useConfirm();
   const nav = useNavigate();
 
-  const reload = async () => {
-    const ok = await confirm({
-      title: "Replace this workspace with sample data?",
-      message: <>Supervisors, teams, {" "}tasks, reports, scores and payroll in <strong>{name}</strong> are replaced. Your setup and other workspaces are not touched.</>,
-      confirmLabel: "Replace data",
-      tone: "danger",
-    });
-    if (ok) { reloadSampleData(); toast.success("Sample data loaded"); }
-  };
   const remove = async () => {
     const ok = await confirm({
       title: `Delete ${name}?`,
@@ -304,13 +295,20 @@ const DataTab: React.FC = () => {
       tone: "danger",
       requireText: name,
     });
-    if (ok) { nav(BASE, { replace: true }); deleteWorkspace(id); toast.success(`${name} deleted`); }
+    if (ok) {
+      try {
+        await deleteWorkspace(id);
+        nav(BASE, { replace: true });
+        toast.success(`${name} deleted`);
+      } catch (error: any) {
+        toast.error(error?.response?.data?.message ?? `Could not delete ${name}`);
+      }
+    }
   };
 
   return (
-    <Panel title="Workspace data" subtitle="Until the backend is connected, data is stored in this browser only." bodyClassName="space-y-3 p-4">
+    <Panel title="Workspace data" subtitle="Workspace records are stored by the Workforce API." bodyClassName="space-y-3 p-4">
       <div className="flex flex-wrap gap-2">
-        <button className={btnGhost} onClick={reload}>Load sample data</button>
         <button className={btnDanger} onClick={remove}>Delete this workspace</button>
       </div>
     </Panel>
